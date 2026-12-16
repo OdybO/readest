@@ -159,9 +159,12 @@ const applyStyle = (
 /** 标出这一章里预读过的生词。 */
 // 查词卡片开着、或者正选着文字时不动书里的标注：包词会改动选中的那段文字，Readest 当成选区没了，就把卡片关了
 // （开发者 10-21 遇到「卡片自己关掉」，网页上重现：查完新词、给它包标注的那一刻卡片关闭）。等卡片关了再标。
-const busy = () =>
-  !!document.querySelector('[data-dict-content]') ||
+export const hasLookupPopup = () =>
+  !!document.querySelector('[data-dict-content]:not([data-odybo-docked])');
+const busy = (doc: Document) =>
+  hasLookupPopup() ||
   [...docs.keys()].some((d) => {
+    if (docs.get(d) !== docs.get(doc)) return false;
     const sel = d.defaultView ? d.getSelection() : null;
     return !!sel && !sel.isCollapsed;
   });
@@ -171,7 +174,7 @@ const markLater = (doc: Document, book: string) => {
   waiting.set(doc, book);
   if (waitTimer) return;
   waitTimer = setInterval(() => {
-    if (busy()) return;
+    if ([...waiting.keys()].every((d) => d.defaultView && busy(d))) return;
     if (waitTimer) clearInterval(waitTimer);
     waitTimer = null;
     const list = [...waiting];
@@ -183,9 +186,11 @@ const markLater = (doc: Document, book: string) => {
 export const markVocabInDoc = async (doc: Document, book: string) => {
   docs.set(doc, book);
   void import('./dataSync').then((m) => m.syncSoon()); // 打开书时顺便和 WebDAV 同步（最多 10 分钟一次）
-  if (busy()) return markLater(doc, book);
+  if (busy(doc)) return markLater(doc, book);
   await markWords(doc, book);
-  if (doc.defaultView && !busy()) await markSentenceDots(doc, book); // 句末的点不管生词预读开没开
+  if (!doc.defaultView) return;
+  if (busy(doc)) return markLater(doc, book);
+  await markSentenceDots(doc, book); // 句末的点不管生词预读开没开
 };
 
 const markWords = async (doc: Document, book: string) => {
@@ -208,7 +213,7 @@ const markWords = async (doc: Document, book: string) => {
       return !isIgnored(lemma) && !isDeletedBefore(lemma, r.at);
     });
     if (!doc.defaultView) return;
-    if (busy()) return markLater(doc, book); // 读记录的这段时间里打开了查词卡片
+    if (busy(doc)) return markLater(doc, book); // 读记录的这段时间里打开了查词卡片
     // 只改要变的（开发者 10-21：整章拆掉重标时文字会跳一下）：算出这一章应该有哪些标注，
     // 和已有的比——一样的不动，只是字不同的原地改字，不该有的拆掉，新的才包上
     let model = textModel(doc);
@@ -320,7 +325,8 @@ const markSentenceDots = async (doc: Document, book: string) => {
           (r) => r.kind === 'sent' || r.kind === 'chunk',
         )
       : [];
-    if (!doc.defaultView || busy()) return;
+    if (!doc.defaultView) return;
+    if (busy(doc)) return markLater(doc, book);
     const model = textModel(doc);
     const find = (s: string, from = 0) => {
       const words = s.split(/\s+/).filter(Boolean).map(escRe);

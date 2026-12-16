@@ -5,11 +5,7 @@
 // 生词另外预读（10-23 起改成短问）：同一段里出现的生词合成一次，用短提示词只问音标、这里的意思、原形、构词，
 // 每个词附所在句和前后各一句，不发整段；收到的一行改写成和查词一样的栏目再存，卡片、书里标注、生词本照旧用。
 import type { CustomTranslator } from '@/types/translation';
-import {
-  createChatModel,
-  loadSDK,
-  stripReasoning,
-} from '@/services/translators/custom/openaiCompatible';
+import { batchLookup, recordFailure, LookupIssue } from './lookupAI';
 import {
   buildChunkPrompt,
   buildUserPrompt,
@@ -173,31 +169,55 @@ const release = () => {
   waiters.shift()?.();
 };
 
+// A configuration change or explicit retry unblocks the queue. Never store credentials.
+let paused: { id: string; updatedAt: number; model?: string; message: string } | undefined;
+export const resumePrefetch = () => {
+  paused = undefined;
+};
+const pausedFor = (t: CustomTranslator) =>
+  paused && paused.id === t.id && paused.updatedAt === t.updatedAt && paused.model === t.model
+    ? paused.message
+    : '';
+const report = (
+  t: CustomTranslator,
+  phase: string,
+  start: number,
+  error: unknown,
+  onError: (msg: string) => void,
+) => {
+  const message = recordFailure(phase, t, start, error);
+  if (message.includes('model_not_found')) {
+    paused = { id: t.id, updatedAt: t.updatedAt, model: t.model, message };
+    onError('预读已暂停 · ' + message);
+    return;
+  }
+  onError(phase + ' · ' + message);
+};
+
 const prefetchUnit = async (
   translator: CustomTranslator,
   book: string,
   u: Unit,
   promptVersion: string,
+  onError: (msg: string) => void,
 ): Promise<boolean> => {
   const key = unitKey(book, u);
   if (running.has(key)) return false;
   running.add(key);
+  let start = Date.now();
   try {
     if (await getRecord<PrefetchRecord>(PREFETCH, key)) return false;
     await acquire();
     try {
-      const [{ generateText }] = await loadSDK();
-      const { text } = await generateText({
-        model: await createChatModel(translator),
-        // 句子预读只问整句和长句的一截：只发句子格式的说明（乙，10-24）
-        system: systemFor(getPrompts().system, 'sentence'),
-        prompt: userPrompt(book, u),
-        temperature: translator.temperature ?? 0.2,
-        maxRetries: 1,
-        abortSignal: AbortSignal.timeout(90_000),
-      });
-      const answer = stripReasoning(text);
-      if (!answer) return false;
+      if (pausedFor(translator)) return false;
+      start = Date.now();
+      const answer = await batchLookup(
+        translator,
+        systemFor(getPrompts().system, 'sentence'),
+        userPrompt(book, u),
+        AbortSignal.timeout(90_000),
+      );
+      if (!/【翻译】\s*[^【\s]/.test(answer)) throw new LookupIssue('未识别翻译');
       const rec: PrefetchRecord = {
         key,
         book,
@@ -217,7 +237,7 @@ const prefetchUnit = async (
       release();
     }
   } catch (e) {
-    console.warn('[odybo] 预读失败', u.text.slice(0, 40), e);
+    report(translator, '句子预读', start, e, onError);
     return false;
   } finally {
     running.delete(key);
@@ -239,13 +259,32 @@ interface VocabItem {
 }
 
 /** 短答案的一行「编号. 词 | 音标 | 这里的意思 | 原形 | 构词」，按编号取出各栏 */
+export const validRow = (row: string[] | undefined, word: string): row is string[] =>
+  !!row &&
+  row.length >= 5 &&
+  row.every(Boolean) &&
+  n(row[0]!) === n(word) &&
+  /^(?:[a-z]|无)/i.test(row[3]!);
+export const requestVocab = async (
+  config: CustomTranslator,
+  book: string,
+  items: Parameters<typeof buildVocabPrompt>[1],
+  signal: AbortSignal,
+) =>
+  parseVocabRows(
+    await batchLookup(config, getPrompts().vocabPrefetch, buildVocabPrompt(book, items), signal),
+  );
 export const parseVocabRows = (answer: string) => {
   const rows = new Map<number, string[]>();
+  const seen = new Set<number>();
   for (const line of answer.split('\n')) {
     const m = line.match(/^\s*(\d+)[.、．]\s*(.+)$/);
     if (!m) continue;
     const parts = m[2]!.split('|').map((x) => x.trim());
-    if (parts.length >= 4) rows.set(Number(m[1]), parts);
+    const id = Number(m[1]);
+    if (seen.has(id)) rows.delete(id);
+    else if (parts.length >= 4) rows.set(id, parts);
+    seen.add(id);
   }
   return rows;
 };
@@ -274,6 +313,7 @@ const prefetchVocabBatch = async (
   book: string,
   items: VocabItem[],
   promptVersion: string,
+  onError: (msg: string) => void,
 ): Promise<number> => {
   const todo: (VocabItem & { key: string })[] = [];
   for (const it of items) {
@@ -284,24 +324,18 @@ const prefetchVocabBatch = async (
   }
   if (!todo.length) return 0;
   todo.forEach((t) => running.add(t.key));
+  let start = Date.now();
   try {
     await acquire();
     try {
-      const [{ generateText }] = await loadSDK();
-      const { text } = await generateText({
-        model: await createChatModel(translator),
-        system: getPrompts().vocabPrefetch,
-        prompt: buildVocabPrompt(book, todo),
-        temperature: translator.temperature ?? 0.2,
-        maxRetries: 1,
-        abortSignal: AbortSignal.timeout(90_000),
-      });
-      const rows = parseVocabRows(stripReasoning(text));
+      if (pausedFor(translator)) return 0;
+      start = Date.now();
+      const rows = await requestVocab(translator, book, todo, AbortSignal.timeout(90_000));
       let saved = 0;
       for (const [i, t] of todo.entries()) {
         const parts = rows.get(i + 1);
         // 编号对上、词也对上才存（AI 偶尔漏一行或换了顺序，这个词下次再问）
-        if (!parts || n(parts[0]!) !== n(t.text)) continue;
+        if (!validRow(parts, t.text)) continue;
         const rec: PrefetchRecord = {
           key: t.key,
           book,
@@ -319,12 +353,20 @@ const prefetchVocabBatch = async (
         await putRecord(PREFETCH, rec);
         saved++;
       }
+      if (saved < todo.length)
+        report(
+          translator,
+          '生词预读',
+          start,
+          new LookupIssue('编号、目标词或字段不完整，已跳过异常行'),
+          onError,
+        );
       return saved;
     } finally {
       release();
     }
   } catch (e) {
-    console.warn('[odybo] 生词预读失败', todo.map((t) => t.text).join(', '), e);
+    report(translator, '生词预读', start, e, onError);
     return 0;
   } finally {
     todo.forEach((t) => running.delete(t.key));
@@ -392,6 +434,7 @@ const vocabAhead = async (
 };
 
 export interface PrefetchProgress {
+  error?: string;
   sentTotal: number;
   sentDone: number;
   wordTotal: number;
@@ -539,10 +582,15 @@ export const rollingPrefetch = async (opts: {
     wordReady: ready,
     added: 0,
   };
+  const onError = (message: string) => {
+    progress.error ??= message;
+  };
+  const blocked = pausedFor(opts.translator);
+  if (blocked) return opts.onProgress?.({ ...progress, error: '预读已暂停 · ' + blocked });
   opts.onProgress?.({ ...progress });
   await Promise.all([
     ...todo.map(async (u) => {
-      const added = await prefetchUnit(opts.translator, opts.book, u, opts.promptVersion);
+      const added = await prefetchUnit(opts.translator, opts.book, u, opts.promptVersion, onError);
       progress.sentDone++;
       if (added) progress.added++;
       opts.onProgress?.({ ...progress });
@@ -555,6 +603,7 @@ export const rollingPrefetch = async (opts: {
               opts.book,
               words,
               opts.promptVersion,
+              onError,
             );
             progress.wordDone += words.length;
             progress.added += added;
@@ -581,7 +630,7 @@ export const findPrefetched = async (book: string, selection: string) => {
   const exact = await getRecord<PrefetchRecord>(PREFETCH, prefetchKey(book, selection));
   const withWhole = async (r: PrefetchRecord) =>
     r.kind === 'chunk' ? r.answer + (await wholeSentenceTail(book, r.sentence)) : r.answer;
-  if (exact) return { answer: await withWhole(exact), note: '预读' };
+  if (exact) return { answer: await withWhole(exact), model: exact.model, note: '预读' };
   const all = await listByBook<PrefetchRecord>(PREFETCH, book);
   const outer = all.filter(
     (r) => r.kind !== 'word' && r.kind !== 'intro' && contains(n(r.text), ns),
@@ -591,6 +640,7 @@ export const findPrefetched = async (book: string, selection: string) => {
   if (ns.split(' ').length < 0.5 * n(r.text).split(' ').length) return null;
   return {
     answer: await withWhole(r),
+    model: r.model,
     note: `预读 · 你选的是这一截的一部分，下面是整截「${r.text.split(/\s+/).slice(0, 5).join(' ')}…」的解释`,
   };
 };
@@ -671,7 +721,7 @@ export const findPrefetchedWord = async (book: string, word: string, sentence: s
       (x.nth ?? 1) === nth && // 同一句里第几个也要对上（10-24）
       (n(x.sentence).includes(ns) || ns.includes(n(x.sentence))),
   );
-  return r ? { answer: r.answer, note: '预读（生词）' } : null;
+  return r ? { answer: r.answer, model: r.model, note: '生词预读' } : null;
 };
 
 /** 一截的答案后面附上：整句原文 + 整句翻译（取自整句的预读，没有就不附）。 */

@@ -2,11 +2,7 @@
 // 接入点：services/dictionaries/registry.ts 里 builtinFor 返回这个 provider。
 // AI 的地址、密钥、模型用 Readest 设置里的「自定义翻译器（OpenAI 兼容）」，和原来的语境词典一样。
 import { getContextTranslator } from '@/services/dictionaries/providers/contextProvider';
-import {
-  createChatModel,
-  loadSDK,
-  stripReasoning,
-} from '@/services/translators/custom/openaiCompatible';
+import { streamLookup, lookupWarning, LookupIssue, recordFailure, diagnostics } from './lookupAI';
 import type { DictionaryProvider } from '@/services/dictionaries/types';
 import { BUILTIN_PROVIDER_IDS } from '@/services/dictionaries/types';
 import {
@@ -52,12 +48,13 @@ import {
   isAutoPrefetch,
   isShortAnswer,
   rollingPrefetch,
+  resumePrefetch,
   setAutoPrefetch,
 } from './prefetch';
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_CACHE = 200;
-const cache = new Map<string, string>(); // 内存里的一份，省得每次读本机记录
+const cache = new Map<string, { answer: string; model: string }>(); // 内存里的一份，省得每次读本机记录
 
 /** 弹窗在查询中会把内容藏起来、没展开时只显示 4 行；我们的查词要边出边显示、整个显示。
  * 接入点：app/reader/components/annotator/DictionaryResultsView.tsx 用这个判断。 */
@@ -69,12 +66,15 @@ export const odyboContextProvider: DictionaryProvider = {
   kind: 'builtin',
   label: '语境查词',
   async lookup(word, ctx) {
-    const translator = getContextTranslator();
-    if (!translator) {
+    const configured = getContextTranslator();
+    if (!configured) {
       ctx.container.textContent =
         '还没有设置 AI：在设置里添加一个 OpenAI 兼容的自定义翻译器（N1 的地址、密钥、模型）。';
       return { ok: true, headword: word, sourceLabel: '语境查词' };
     }
+    let translator = configured;
+    ctx.container.textContent = '正在检查本机记录…';
+    const current = () => translator.name + ' · ' + translator.model;
     // 提示词：WebDAV 上有就用那边的（remotePrompts.ts）；这次用手上的那份，顺便在后台看看有没有更新
     void refreshPrompts();
     syncSoon(); // 我们的数据和 WebDAV 同步（最多 10 分钟一次，dataSync.ts）
@@ -100,7 +100,7 @@ export const odyboContextProvider: DictionaryProvider = {
     const prompt = chunk
       ? buildChunkPrompt(sel?.bookTitle ?? '', word, sentence, marked, '', prompts.chunk)
       : buildUserPrompt(sel?.bookTitle ?? '', word, sel ? marked : '');
-    // 只发这次要用的那种格式的说明（乙，10-24）：一个单词 / 句子、长句的一截 / 两到六个词发整份
+    // 句子与长句片段使用精简提示词。
     const system = systemFor(prompts.system, kindOfSelection(word, chunk));
     // 答案出完才在音标那行右边放「删除」（查词中途不放）
     const render = (container: HTMLElement, answer: string, done: boolean, note = '') =>
@@ -116,7 +116,9 @@ export const odyboContextProvider: DictionaryProvider = {
     const book = [sel?.bookTitle, sel?.bookAuthor].filter(Boolean).join(' / ');
     const key = historyKey(book, occKey(word, nth), sentence || context);
     const rec = await findHistory(key);
-    const hit = cache.get(key) ?? rec?.answer;
+    if (ctx.signal.aborted) return { ok: false, reason: 'error', message: 'aborted' };
+    const hit = rec ?? cache.get(key);
+    let previous = hit;
     let saving: Promise<unknown> = Promise.resolve(); // 正在存的这次记录：删除要等它存完再删
     // 「删除」：误点查出来的留着没用（开发者 10-23）。要点两次。删掉这次的记录（这一次如果用的是预读的答案，
     // 那条预读也删，下次再选同一处会重新问 AI），书里这一处的标注拆掉，关掉卡片；删除会同步给别的设备（history.ts）
@@ -172,8 +174,10 @@ export const odyboContextProvider: DictionaryProvider = {
     if (ctx.signal.aborted) return { ok: false, reason: 'error', message: 'aborted' };
     // 查完（不管是不是本机记录）就从这里往后预读：开了「本书句子预读」预读句子，开着「生词预读」预读生词
     // （两个开关分开，10-23）；底部有句子预读的开关和进度
-    const prefetchFrom = () =>
-      rollingPrefetch({
+    let generation = 0;
+    const prefetchFrom = () => {
+      const currentGeneration = ++generation;
+      return rollingPrefetch({
         translator,
         book,
         context,
@@ -184,6 +188,7 @@ export const odyboContextProvider: DictionaryProvider = {
         promptVersion: PROMPT_VERSION,
         ahead: mine?.ahead,
         onProgress: (p) => {
+          if (currentGeneration !== generation || ctx.signal.aborted) return;
           // 句子、生词分开数，哪样没做就不写（开发者 10-23：只预读生词时原来显示在句子预读那一行，像句子在跑）
           // 生词：这次补了几个 / 往后已经备好几个（没到补货线就不问，只显示备好的）
           const parts = [
@@ -197,12 +202,35 @@ export const odyboContextProvider: DictionaryProvider = {
                 : '',
           ].filter(Boolean);
           const done = p.sentDone === p.sentTotal && p.wordDone === p.wordTotal;
+          if (p.error) {
+            setStatus(p.error, true);
+            return;
+          }
           setStatus(parts.length ? `预读：${parts.join(' · ')}${done ? '，完成' : '…'}` : '');
         },
+      }).catch(() => {
+        if (currentGeneration === generation) setStatus('预读失败，请检查本机数据后重试', true);
       });
+    };
+    let closeEditor: (() => void) | undefined;
     let statusEl: HTMLElement | null = null;
-    const setStatus = (t: string) => {
-      if (statusEl) statusEl.textContent = t;
+    const setStatus = (t: string, error = false) => {
+      if (!statusEl || ctx.signal.aborted) return;
+      if (statusEl.dataset['status'] === t) return;
+      statusEl.dataset['status'] = t;
+      statusEl.textContent = t;
+      if (error) {
+        statusEl.append(
+          action('重试预读', () => {
+            closeEditor?.();
+            translator = getContextTranslator() ?? translator;
+            resumePrefetch();
+            setStatus('正在重试预读…');
+            void prefetchFrom();
+          }),
+        );
+        modelButton(statusEl);
+      }
     };
     // 先存好这次的查词记录，再往后预读（开发者 10-23）：不然刚查的词还不在生词本里，
     // 书里后面它出现的地方这一轮找不到，要等下次查词才补。卡片底部画好时只记下要预读，存完由 kickPrefetch 开始
@@ -225,7 +253,9 @@ export const odyboContextProvider: DictionaryProvider = {
         fontSize: '0.8em',
       });
       section.addEventListener('click', (e) => e.stopPropagation()); // 不让词典卡片把点击当成「展开」
-      if (isShortAnswer(answer)) fullButton(section);
+      section.append(
+        action(isShortAnswer(answer) ? '完整解释 · 用当前模型查' : '用当前模型重新查', retry),
+      );
       vocabButtons(section, answer);
       if (mine) prefetchRow(section); // 没有整段上下文时不预读
       if (section.childElementCount) ctx.container.append(section);
@@ -261,18 +291,43 @@ export const odyboContextProvider: DictionaryProvider = {
       section.append(row, statusEl);
       if (box.checked || getSettings().vocabPrefetch) pendingPrefetch = true;
     };
-    // 生词预读的短答案（只有意思、原形、构词）：「完整解释」按自己选中查词那样问一次 AI（长提示词），
-    // 卡片换成完整的，记录也换成完整的，下次直接显示完整的（开发者 10-23，甲）
-    const fullButton = (section: HTMLElement) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn btn-sm btn-outline self-start';
-      btn.textContent = '完整解释';
-      btn.addEventListener('click', () => {
-        btn.disabled = true;
-        void askAI();
+    const action = (label: string, fn: () => void) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm btn-outline self-start';
+      button.textContent = label;
+      button.onclick = (e) => {
+        e.stopPropagation();
+        fn();
+      };
+      return button;
+    };
+    const retry = () => {
+      closeEditor?.();
+      generation++;
+      resumePrefetch();
+      void askAI();
+    };
+    const modelButton = (parent: HTMLElement) => {
+      const choose = action('选模型', async () => {
+        choose.disabled = true;
+        try {
+          const { openModelEditor } = await import('./ModelControls');
+          if (!ctx.signal.aborted && parent.isConnected)
+            closeEditor = openModelEditor(
+              parent,
+              ctx.signal,
+              () => {
+                closeEditor = undefined;
+                choose.disabled = false;
+              },
+              retry,
+            );
+        } catch {
+          choose.textContent = '请到自定义翻译器设置修改模型';
+        }
       });
-      section.append(btn);
+      parent.append(choose);
     };
     // 查的是单词或短语：两个开关按钮，按当前状态显示，点一下切换；最右边「生词本」直接打开生词本
     //   生词本：在生词本里 ⇄ 已移出（移出后再查会回来）
@@ -319,7 +374,7 @@ export const odyboContextProvider: DictionaryProvider = {
       section.append(row);
     };
     // 预读的答案被用上了：也记进「自己查过的」（生词本才会算上这一次）
-    const keep = (answer: string) =>
+    const keep = (answer: string, model: string) =>
       saveHistory({
         key,
         book,
@@ -327,7 +382,7 @@ export const odyboContextProvider: DictionaryProvider = {
         sentence,
         context,
         answer,
-        model: translator.model ?? '',
+        model,
         promptVersion: PROMPT_VERSION,
         source: lensSource ?? 'prefetch',
         createdAt: Date.now(),
@@ -335,71 +390,105 @@ export const odyboContextProvider: DictionaryProvider = {
       });
     // 问 AI（长提示词），边出边显示，存进「自己查过的」。没查过时走这里；短答案上点「完整解释」也走这里。
     // 放在「本机记录」「预读」那两条直接返回的路前面：按钮在那两条路上，点的时候要用到它
+    const ok = () => ({ ok: true as const, headword: word, sourceLabel: translator.name });
+    const showSaved = (value: { answer: string; model: string }, source: string) => {
+      render(
+        ctx.container,
+        value.answer,
+        true,
+        source + ' · ' + (value.model || '原模型未知') + ' ｜ 当前 ' + current(),
+      );
+      footer(value.answer);
+    };
     const askAI = async () => {
-      // 用自己的 AbortController：弹窗关掉时 Readest 会取消请求（同 contextDictionary.ts 的做法）
+      if (ctx.signal.aborted) return ok();
+      translator = getContextTranslator() ?? translator;
+      const config = translator;
+      const start = Date.now();
       const controller = new AbortController();
       const abort = () => controller.abort();
       const timer = setTimeout(abort, REQUEST_TIMEOUT_MS);
       ctx.signal.addEventListener('abort', abort, { once: true });
-      render(ctx.container, '', false);
+      render(ctx.container, '', false, current());
       let answer = '';
       try {
-        const [{ streamText }] = await loadSDK();
-        const result = streamText({
-          model: await createChatModel(translator),
-          system,
-          prompt,
-          temperature: translator.temperature ?? 0.2,
-          maxRetries: 1,
-          abortSignal: controller.signal,
+        answer = await streamLookup(config, system, prompt, controller.signal, (value) => {
+          answer = value;
+          render(ctx.container, value, false, '正在查询 · ' + current());
         });
-        for await (const piece of result.textStream) {
-          if (ctx.signal.aborted) break;
-          answer += piece;
-          render(ctx.container, stripReasoning(answer), false);
-        }
-        if (ctx.signal.aborted)
-          return { ok: false as const, reason: 'error' as const, message: 'aborted' };
-        answer = stripReasoning(answer);
-        render(ctx.container, answer, true);
+        if (ctx.signal.aborted) return ok();
+        const warning = lookupWarning(answer);
+        if (warning) throw new LookupIssue(warning);
+        await saving;
+        if (ctx.signal.aborted) return ok();
+        const model = config.model ?? '';
+        if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
+        previous = { answer, model };
+        cache.set(key, previous);
+        saving = saveHistory({
+          key,
+          book,
+          word,
+          sentence,
+          context,
+          answer,
+          model,
+          promptVersion: PROMPT_VERSION,
+          source: lensSource ?? 'lookup',
+          createdAt: Date.now(),
+          ...(nth > 1 ? { nth } : {}),
+          ...(rec ? { times: (rec.times ?? 1) + 1, firstAt: rec.firstAt ?? rec.createdAt } : {}),
+        }).then(() => remarkOpenDocs(book));
+        render(ctx.container, answer, true, '本次查询 · ' + current());
         footer(answer);
-        if (answer) {
-          if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
-          cache.set(key, answer);
-          await saving; // 短答案刚记进去的那次先存完，免得旧的盖掉新的
-          saving = saveHistory({
-            key,
-            book,
-            word,
-            sentence,
-            context,
-            answer,
-            model: translator.model ?? '',
-            promptVersion: PROMPT_VERSION,
-            source: lensSource ?? 'lookup',
-            createdAt: Date.now(),
-            ...(nth > 1 ? { nth } : {}),
-          }).then(() => remarkOpenDocs(book)); // 刚查的词在书里标出来
-        }
-        kickPrefetch(); // 记录存完再往后预读
-        return { ok: true as const, headword: word, sourceLabel: translator.name };
+        kickPrefetch();
       } catch (err) {
-        if (ctx.signal.aborted)
-          return { ok: false as const, reason: 'error' as const, message: 'aborted' };
-        const p = document.createElement('p');
-        p.className = 'text-sm text-error mt-2';
-        p.textContent = `查询失败：${err instanceof Error ? err.message : String(err)}`;
-        ctx.container.append(p);
-        return { ok: true as const, headword: word, sourceLabel: translator.name };
+        if (ctx.signal.aborted) return ok();
+        const message = recordFailure(
+          '语境查词',
+          config,
+          start,
+          controller.signal.aborted ? new LookupIssue('请求超时（60 秒），请重试') : err,
+        );
+        ctx.container.replaceChildren();
+        const panel = document.createElement('div');
+        panel.className = 'flex flex-wrap items-center gap-2 py-2 text-sm';
+        const info = document.createElement('div');
+        info.className = 'text-error w-full break-words';
+        info.setAttribute('role', 'alert');
+        info.textContent = message + ' · ' + current() + (answer ? '（本次未保存）' : '');
+        panel.append(info, action('重试', retry));
+        modelButton(panel);
+        const detail = document.createElement('div');
+        detail.style.whiteSpace = 'pre-wrap';
+        detail.className = 'w-full text-xs break-words';
+        panel.append(
+          action('查看详情', () => {
+            detail.textContent = detail.textContent ? '' : diagnostics();
+          }),
+          detail,
+        );
+        ctx.container.append(panel);
+        if (answer) {
+          const raw = document.createElement('div');
+          raw.style.whiteSpace = 'pre-wrap';
+          raw.textContent = answer;
+          ctx.container.append(raw);
+        }
+        if (previous) {
+          const old = document.createElement('div');
+          render(old, previous.answer, true, '保留的原答案 · ' + previous.model);
+          ctx.container.append(old);
+        }
       } finally {
         clearTimeout(timer);
         ctx.signal.removeEventListener('abort', abort);
       }
+      return ok();
     };
     if (hit) {
       cache.set(key, hit);
-      render(ctx.container, hit, true, '本机记录');
-      footer(hit);
+      showSaved(hit, '本机记录');
       kickPrefetch();
       return { ok: true, headword: word, sourceLabel: translator.name };
     }
@@ -408,10 +497,10 @@ export const odyboContextProvider: DictionaryProvider = {
       (await findPrefetched(book, word)) ?? (await findPrefetchedWord(book, word, sentence, nth));
     if (ctx.signal.aborted) return { ok: false, reason: 'error', message: 'aborted' };
     if (pre) {
-      cache.set(key, pre.answer);
-      saving = keep(pre.answer);
-      render(ctx.container, pre.answer, true, pre.note);
-      footer(pre.answer);
+      previous = pre;
+      cache.set(key, pre);
+      saving = keep(pre.answer, pre.model);
+      showSaved(pre, pre.note);
       kickPrefetch(); // 预读的答案记进「自己查过的」之后再往后预读
       return { ok: true, headword: word, sourceLabel: translator.name };
     }

@@ -10,7 +10,8 @@
 | `src/services/translators/custom/openaiCompatible.ts` | [odybo] 导出 createChatModel 并给 fields 空对象默认值，保留原有查词、预读和书籍介绍的单参数调用 |
 | `src/services/dictionaries/registry.ts` | 「语境词典」（`builtin:context`）返回 `odyboContextProvider` |
 | `src/services/dictionaries/contextDictionary.ts` | `buildSelectionContext` 开头调用 `rememberSelection(range)`，另外记一份整段上下文 |
-| `src/app/reader/components/annotator/DictionaryResultsView.tsx` | 我们的卡片查询中也显示（边出边显示）、不折叠成 4 行：`isOdyboStreamingProvider(p)` |
+| `src/app/reader/components/annotator/DictionaryResultsView.tsx` | 我们的卡片查询中也显示（边出边显示）、不折叠成 4 行：`isOdyboStreamingProvider(p)`。常驻的 Notebook 结果带 data-odybo-docked，单击和补标只避开临时浮窗及活动选区。 |
+| `src/components/settings/CustomTranslatorEditor.tsx` | OpenAI 兼容翻译器使用 ModelControls。列表、手填、测试用草稿，保存沿用原翻译器。 |
 | `apps/readest-app/.env.local`（不进 git，云编译时生成） | `NEXT_PUBLIC_SELF_HOSTED=true`，付费功能的开关全部打开 |
 | `src-tauri/gen/android/app/build.gradle.kts` | `applicationId = "com.odybo.readest"`，和官方版能同时装 |
 | `src/app/reader/components/annotator/Annotator.tsx` | 单词透镜点小字查词那条路（`handleWordLensDictionary`）：①调用 `markWordLensLookup(element, 是不是单击查词)`：点透镜小字查的记成 `lens`（只记来源，10-21 起也进生词本）；②除了 `element` 也收 `range`（单击查词、句末的点直接给选区）；③给了 `range` 时卡片标题用传进来的 `word`，不用 `range.toString()`（10-24：后者会带上透镜小字） |
@@ -115,3 +116,10 @@
 ### 进度和讨论记录
 
 开发记录与待办统一在 D:\Tools\readest，先读 README.md。旧记录在「历史归档」。
+
+## 2026-12-17 · 语境查词与停靠
+
+- lookupAI.ts 检查流事件、是否有正文及必要栏目。当前会话留最近五条脱敏错误。失败或取消不写入历史。provider.ts 给出来源、重查和选模型入口。render.ts 只改显示顺序，词义与整句翻译排在详细说明前，内容保持展开。
+- ModelControls.tsx 的三个按钮分别消耗一次测试调用。连接测试用 Hello, world.，另两项用 bank，走实际提示词与解析。测试不落库。应用的翻译器设置和查词卡片共用同一模型配置。基础名可加 (low)，支持手填完整名。
+- prefetch.ts 校验编号、词与必填项，模型失效后暂停相同配置的预读。命中短答案仍可按需获取「完整解释」，不自动追加调用。
+- 回归见 src/__tests__/odybo.test.ts。平板另验同版本覆盖安装、右侧停靠来回切换、透镜、红点和句末点。

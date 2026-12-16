@@ -1,13 +1,13 @@
 import clsx from 'clsx';
 import React, { useEffect, useState } from 'react';
-import { PiSpinner, PiArrowsClockwise } from 'react-icons/pi';
+import { PiSpinner } from 'react-icons/pi';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { buildCustomTranslator } from '@/services/translators/custom';
 import { isOnDeviceLLMSupported } from '@/services/translators/custom/onDevice';
 import { getOnDeviceLLMStatus } from '@/utils/bridge';
-import { fetchOpenRouterModels } from '@/services/ai/providers/OpenRouterProvider';
+import { ModelControls } from '@/odybo/ModelControls'; // [odybo]
 import type { CustomTranslator, CustomTranslatorType } from '@/types/translation';
 import {
   BoxedList,
@@ -59,8 +59,6 @@ const CustomTranslatorEditor: React.FC<CustomTranslatorEditorProps> = ({
   const [draft, setDraft] = useState<Draft>(
     translator ?? { type: 'openai-compatible', name: '', baseUrl: BASE_URL_PRESETS[0] },
   );
-  const [models, setModels] = useState<string[]>([]);
-  const [fetchingModels, setFetchingModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [onDeviceAvailable, setOnDeviceAvailable] = useState(false);
@@ -82,18 +80,6 @@ const CustomTranslatorEditor: React.FC<CustomTranslatorEditorProps> = ({
   const update = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
     setResult(null);
-  };
-
-  const handleFetchModels = async () => {
-    setFetchingModels(true);
-    try {
-      const list = await fetchOpenRouterModels(draft.baseUrl ?? '', draft.apiKey ?? '');
-      setModels(list.map((m) => m.id));
-    } catch (err) {
-      setResult({ ok: false, text: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setFetchingModels(false);
-    }
   };
 
   const handleTest = async () => {
@@ -213,36 +199,10 @@ const CustomTranslatorEditor: React.FC<CustomTranslatorEditorProps> = ({
         )}
         {isOpenAI && (
           <Field id='ct-model' label={_('Model')}>
-            <div className='flex w-full gap-2'>
-              <input
-                id='ct-model'
-                type='text'
-                className={clsx(inputClass, 'flex-1')}
-                value={draft.model ?? ''}
-                onChange={(e) => update({ model: e.target.value })}
-                list='custom-translator-models'
-                placeholder='deepseek-chat'
-              />
-              <button
-                type='button'
-                className='btn btn-ghost btn-sm eink-bordered'
-                onClick={handleFetchModels}
-                disabled={fetchingModels || !draft.baseUrl}
-                title={_('Fetch Models')}
-                aria-label={_('Fetch Models')}
-              >
-                {fetchingModels ? (
-                  <PiSpinner className='size-4 animate-spin' />
-                ) : (
-                  <PiArrowsClockwise className='size-4' />
-                )}
-              </button>
-            </div>
-            <datalist id='custom-translator-models'>
-              {models.map((id) => (
-                <option key={id} value={id} />
-              ))}
-            </datalist>
+            <ModelControls
+              config={{ id: 'test', addedAt: 0, updatedAt: 0, ...draft }}
+              onChange={(model) => update({ model })}
+            />
           </Field>
         )}
         {isLLM && (
@@ -289,14 +249,16 @@ const CustomTranslatorEditor: React.FC<CustomTranslatorEditorProps> = ({
           </p>
         )}
         <div className='flex justify-end gap-2'>
-          <button
-            type='button'
-            className='btn btn-ghost btn-sm eink-bordered'
-            onClick={handleTest}
-            disabled={!canSave || testing}
-          >
-            {testing ? <PiSpinner className='size-4 animate-spin' /> : _('Test')}
-          </button>
+          {!isOpenAI && (
+            <button
+              type='button'
+              className='btn btn-ghost btn-sm eink-bordered'
+              onClick={handleTest}
+              disabled={!canSave || testing}
+            >
+              {testing ? <PiSpinner className='size-4 animate-spin' /> : _('Test')}
+            </button>
+          )}
           <button
             type='button'
             className='btn btn-contrast btn-sm'

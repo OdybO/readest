@@ -180,6 +180,10 @@ export const renderAnswer = (
     root.append(row);
   }
   let first = !head.length && !opts.action;
+  // Only reorder the view. Keep the original answer intact for sync and vocab.
+  const priority = ({ label }: Section) =>
+    label === '这里的意思' || label === '翻译' ? 0 : label === '整句翻译' ? 1 : 2;
+  sections.sort((a, b) => priority(a) - priority(b));
   for (const sec of sections) {
     if (sec.label === '原形' || isEmptySection(sec) || isTrivialBreakdown(sec)) continue;
     root.append(

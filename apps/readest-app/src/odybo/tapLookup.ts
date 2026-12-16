@@ -10,7 +10,7 @@ import { onChange } from './changes';
 import { isIgnored, lemmaOf } from './vocab';
 import { parseWordList } from './commonWords';
 import { getPrompts } from './remotePrompts';
-import { sentenceOfDot } from './marks';
+import { hasLookupPopup, sentenceOfDot } from './marks';
 
 // ---------- 单击时跳过哪些词（开发者 10-23） ----------
 // 跳过：生词本里忽略过的词；常用词表（commonWords.ts，WebDAV 上 common_words.txt 可改）里的词。
@@ -103,19 +103,15 @@ export const odyboTapWord = (
   bookKey?: string,
 ): { word: string; range: Range } | null => {
   const target = event.target as Element | null;
+  const doc = target?.ownerDocument;
+  if (!doc || hasLookupPopup() || doc.getSelection()?.isCollapsed === false) return null;
   // 句末的点（marks.ts）：不管开没开单击查词，点了就选中这一句打开卡片（卡片认出是预读过的，直接显示）
   if (target?.closest?.('.odybo-sent')) {
-    if (document.querySelector('[data-dict-content]')) return null; // 卡片开着：这一下是关卡片
     return sentenceOfDot(target);
   }
   if (!getSettings().tapLookup) return null;
-  const doc = target?.ownerDocument;
-  if (!doc || target?.closest('rt, rp, input, textarea, button')) return null;
+  if (target?.closest('rt, rp, input, textarea, button')) return null;
   if (onReadestHighlight(event, doc, bookKey)) return null;
-  // 查词卡片开着、或者选着文字（选字工具条开着）：这一下是要关掉它们，照 Readest 原来的处理，不查词（开发者 10-21）
-  if (document.querySelector('[data-dict-content]')) return null;
-  const sel = doc.getSelection();
-  if (sel && !sel.isCollapsed) return null;
   // 手指所在的文字位置（Chrome / 安卓 WebView 用 caretRangeFromPoint，Firefox 用 caretPositionFromPoint）
   let node: Node | null = null;
   let offset = 0;

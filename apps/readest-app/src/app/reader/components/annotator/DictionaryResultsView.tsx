@@ -917,6 +917,8 @@ export const DictionaryResultsBody: React.FC<DictionaryResultsBodyProps> = ({
                   // light-DOM `font-size` cascade and the MDict shadow
                   // `::part(dict-content)` rule both read this scope.
                   data-dict-content=''
+                  // [odybo] A persistent notebook isn't a popup blocking taps or marks.
+                  data-odybo-docked={keepOpenOnTap ? '' : undefined}
                   style={{ '--dict-font-scale': fontScale } as React.CSSProperties}
                   className={clsx(
                     'font-sans',
