@@ -47,6 +47,23 @@ export const needsProxy = (url: string): boolean => {
   return isWebAppPlatform() && url.startsWith('http');
 };
 
+const isOnHost = (url: string, domain: string): boolean => {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === domain || hostname.endsWith(`.${domain}`);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * standardebooks.org answers web.readest.com's proxy with 403, but serves its
+ * covers to browsers with `Access-Control-Allow-Origin: *`, so the web app
+ * loads them directly. CachedImage requests them in CORS mode.
+ */
+export const needsImageProxy = (url: string): boolean =>
+  needsProxy(url) && !isOnHost(url, 'standardebooks.org');
+
 /**
  * On iOS/macOS the webview serves the app from the secure `tauri://localhost`
  * origin, so a plain-http cover in an <img> is mixed content. WebKit's Local
@@ -84,12 +101,12 @@ export const withOriginSuppressed = (headers: Record<string, string>): Record<st
     : headers;
 
 const PROXY_OVERRIDES: Record<string, string> = {
-  standardebooks: NODE_OPDS_PROXY_URL,
+  'standardebooks.org': NODE_OPDS_PROXY_URL,
 };
 
 const getProxyBaseUrl = (url: string): string => {
   for (const [domain, proxyUrl] of Object.entries(PROXY_OVERRIDES)) {
-    if (url.includes(domain)) {
+    if (isOnHost(url, domain)) {
       return proxyUrl;
     }
   }
@@ -101,7 +118,6 @@ const getProxyBaseUrl = (url: string): string => {
  */
 export const getProxiedURL = (
   url: string,
-  auth: string = '',
   stream = false,
   customHeaders: CustomHeaders = {},
 ): string => {
@@ -110,9 +126,6 @@ export const getProxiedURL = (
     const params = new URLSearchParams();
     params.append('url', cleanUrl);
     params.append('stream', `${stream}`);
-    if (auth) {
-      params.append('auth', auth);
-    }
     const serializedHeaders = serializeCustomHeaders(customHeaders);
     if (serializedHeaders) {
       params.append('headers', serializedHeaders);
@@ -260,9 +273,7 @@ export const probeAuth = async (
     return null;
   }
 
-  const fetchURL = useProxy
-    ? getProxiedURL(cleanUrl, '', false, normalizedCustomHeaders)
-    : cleanUrl;
+  const fetchURL = useProxy ? getProxiedURL(cleanUrl, false, normalizedCustomHeaders) : cleanUrl;
   const headers: Record<string, string> = withOriginSuppressed({
     'User-Agent': READEST_OPDS_USER_AGENT,
     Accept: 'application/atom+xml, application/xml, text/xml, */*',
@@ -374,9 +385,7 @@ export const fetchWithAuth = async (
   const preemptiveAuth =
     finalUsername && finalPassword ? createBasicAuth(finalUsername, finalPassword) : null;
 
-  const fetchURL = useProxy
-    ? getProxiedURL(cleanUrl, preemptiveAuth || '', false, normalizedCustomHeaders)
-    : cleanUrl;
+  const fetchURL = useProxy ? getProxiedURL(cleanUrl, false, normalizedCustomHeaders) : cleanUrl;
   const baseHeaders: Record<string, string> = withOriginSuppressed({
     'User-Agent': READEST_OPDS_USER_AGENT,
     Accept: 'application/atom+xml, application/xml, text/xml, */*',
@@ -385,7 +394,7 @@ export const fetchWithAuth = async (
   });
   const headers: Record<string, string> = {
     ...baseHeaders,
-    ...(preemptiveAuth && !useProxy ? { Authorization: preemptiveAuth } : {}),
+    ...(preemptiveAuth ? { Authorization: preemptiveAuth } : {}),
   };
 
   const fetch = isTauriAppPlatform() ? tauriFetch : window.fetch;
@@ -405,7 +414,7 @@ export const fetchWithAuth = async (
   if (res.status === 400 && preemptiveAuth) {
     res = await tlsFetch(
       fetch,
-      useProxy ? getProxiedURL(cleanUrl, '', false, normalizedCustomHeaders) : fetchURL,
+      fetchURL,
       { ...options, method: options.method || 'GET', headers: baseHeaders },
       allowSelfSignedCert,
     );
@@ -433,16 +442,13 @@ export const fetchWithAuth = async (
       // Skip the retry when it would just repeat the preemptive Basic header
       // we already sent (the credentials are simply wrong in that case).
       if (authHeader && authHeader !== preemptiveAuth) {
-        const finalUrl = useProxy
-          ? getProxiedURL(cleanUrl, authHeader, false, normalizedCustomHeaders)
-          : fetchURL;
         res = await tlsFetch(
           fetch,
-          finalUrl,
+          fetchURL,
           {
             ...options,
             method: options.method || 'GET',
-            headers: useProxy ? headers : { ...headers, Authorization: authHeader },
+            headers: { ...headers, Authorization: authHeader },
           },
           allowSelfSignedCert,
         );

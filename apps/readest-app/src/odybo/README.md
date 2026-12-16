@@ -7,9 +7,10 @@
 | 文件 | 改了什么 |
 |---|---|
 | `AGENTS.md`（`CLAUDE.md` 指向它） | 开头加一行 `[odybo]`：这是我们自用的分支，不推 `origin`、不给官方提 PR（10-24；AI 进这个仓库会先读这个文件） |
+| `src/services/translators/custom/openaiCompatible.ts` | [odybo] 导出 createChatModel 并给 fields 空对象默认值，保留原有查词、预读和书籍介绍的单参数调用 |
 | `src/services/dictionaries/registry.ts` | 「语境词典」（`builtin:context`）返回 `odyboContextProvider` |
 | `src/services/dictionaries/contextDictionary.ts` | `buildSelectionContext` 开头调用 `rememberSelection(range)`，另外记一份整段上下文 |
-| `src/app/reader/components/annotator/DictionaryResultsView.tsx` | 我们的卡片查询中也显示（边出边显示）、不折叠成 4 行：`isOdyboStreamingProvider(p.id)` |
+| `src/app/reader/components/annotator/DictionaryResultsView.tsx` | 我们的卡片查询中也显示（边出边显示）、不折叠成 4 行：`isOdyboStreamingProvider(p)` |
 | `apps/readest-app/.env.local`（不进 git，云编译时生成） | `NEXT_PUBLIC_SELF_HOSTED=true`，付费功能的开关全部打开 |
 | `src-tauri/gen/android/app/build.gradle.kts` | `applicationId = "com.odybo.readest"`，和官方版能同时装 |
 | `src/app/reader/components/annotator/Annotator.tsx` | 单词透镜点小字查词那条路（`handleWordLensDictionary`）：①调用 `markWordLensLookup(element, 是不是单击查词)`：点透镜小字查的记成 `lens`（只记来源，10-21 起也进生词本）；②除了 `element` 也收 `range`（单击查词、句末的点直接给选区）；③给了 `range` 时卡片标题用传进来的 `word`，不用 `range.toString()`（10-24：后者会带上透镜小字） |
@@ -22,17 +23,17 @@
 
 ## 文件
 
-- `context-paragraph.js`：整段上下文算法。PDF 按文字层的位置重建行、栏、段落；EPUB 取所在块加前后块；总长不超过 2000 字。回归测试在 `D:\Tools\CtxLookup\整段上下文\unit.mjs`。
+- `context-paragraph.js`：整段上下文算法。PDF 按文字层的位置重建行、栏、段落；EPUB 取所在块加前后块；总长不超过 2000 字。回归测试在 `D:\Tools\readest\CtxLookup\整段上下文\unit.mjs`。
 - `selection.ts`：选中文字时记下整段上下文，查词时按选中的文字取回。
-- `prompt.ts`：提示词，从电脑小工具 `D:\Tools\CtxLookup\ctx_lookup.py` 的 `SYSTEM` 原样抽出来。【这里的意思】（10-23 开发者定）：以选中的词为主，写它在这句里的意思，不把旁边没选中的词并进来；和旁边连成搭配、或意思来自词组的，后面括号里写搭配（词组的再加一句用法、一个短例子），括号只帮理解。书里标注取意思时到「（」就截断（`marks.ts` 的 `meaningOf`），括号不会进标注。发请求时按这次要用的格式切开、只发用得上的说明（乙，开发者 10-24；`systemFor` / `kindOfSelection`）：句子预读、长句的一截、7 个词以上、3 个词以上并且句号问号叹号结尾发「查句子」那份（去掉单词格式、范围规则和【构词】的说明，约 2000 字）；一个单词、两到六个词照旧发整份（两到六个词是固定搭配、普通组合还是半截句子，程序分不清；一个单词切开后【时态】【词组短语】更容易讲到同一段别的句子上，真 AI 对比 30 次里 6 次、整份 1 次，开发者 10-24 定单词不切）。还是只有一份 `system.txt`，按栏目名切，栏目名对不上就发整份。真 AI 对比 `测试脚本\split_prompt_test.py`、`split_scope_test.py`、`split_sentence_test.py`。【原形】（10-23 开发者定）：只选中短语里的一个词、意思来自这个短语的，写整个短语（选 off 写 put off），生词本按短语归类；普通搭配里的词照常写这个词。另有我们写的 `CHUNK_RULE` / `buildChunkPrompt` / `isChunkOf`：选中的是长句里的一截（超过六个词、整句比它长）时，把「所在句子」一起发过去，附上 `CHUNK_RULE`（开发者 10-21 定的「问法 E」）：整句只用来帮 AI 理解，翻译和拆解只管选中的词；开头或结尾切断了词组时，在翻译下面另起一行写「补充：……」。小工具原来的写法（「请结合整句理解，只翻译这一截」）真 AI 实测会把没选中的部分也翻进去，所以改了。预读长句的一截也用它。卡片上「补充」那行小一号、浅色（`render.ts`）。
+- `prompt.ts`：提示词，从电脑小工具 `D:\Tools\readest\CtxLookup\ctx_lookup.py` 的 `SYSTEM` 原样抽出来。【这里的意思】（10-23 开发者定）：以选中的词为主，写它在这句里的意思，不把旁边没选中的词并进来；和旁边连成搭配、或意思来自词组的，后面括号里写搭配（词组的再加一句用法、一个短例子），括号只帮理解。书里标注取意思时到「（」就截断（`marks.ts` 的 `meaningOf`），括号不会进标注。发请求时按这次要用的格式切开、只发用得上的说明（乙，开发者 10-24；`systemFor` / `kindOfSelection`）：句子预读、长句的一截、7 个词以上、3 个词以上并且句号问号叹号结尾发「查句子」那份（去掉单词格式、范围规则和【构词】的说明，约 2000 字）；一个单词、两到六个词照旧发整份（两到六个词是固定搭配、普通组合还是半截句子，程序分不清；一个单词切开后【时态】【词组短语】更容易讲到同一段别的句子上，真 AI 对比 30 次里 6 次、整份 1 次，开发者 10-24 定单词不切）。还是只有一份 `system.txt`，按栏目名切，栏目名对不上就发整份。真 AI 对比 `测试脚本\split_prompt_test.py`、`split_scope_test.py`、`split_sentence_test.py`。【原形】（10-23 开发者定）：只选中短语里的一个词、意思来自这个短语的，写整个短语（选 off 写 put off），生词本按短语归类；普通搭配里的词照常写这个词。另有我们写的 `CHUNK_RULE` / `buildChunkPrompt` / `isChunkOf`：选中的是长句里的一截（超过六个词、整句比它长）时，把「所在句子」一起发过去，附上 `CHUNK_RULE`（开发者 10-21 定的「问法 E」）：整句只用来帮 AI 理解，翻译和拆解只管选中的词；开头或结尾切断了词组时，在翻译下面另起一行写「补充：……」。小工具原来的写法（「请结合整句理解，只翻译这一截」）真 AI 实测会把没选中的部分也翻进去，所以改了。预读长句的一截也用它。卡片上「补充」那行小一号、浅色（`render.ts`）。
 - 标出选中的那一处（开发者 10-24 定，电脑小工具同样做了）：发给 AI 的段落里用 ⟦ ⟧ 括出选中的那一处，附 `MARK_NOTE`；不管出现几次都括（同一段里重复的词，不括时真 AI 16 次错 9 次，括了全对）。生词预读合并问时「所在句子」也括，附 `VOCAB_MARK_NOTE`。`prompt.ts` 的 `markAt`（按选中位置括最近那一处）、`markNth`（括句里第几个）、`nthInSentence`（选中的是所在句里第几个）、`occKey`。记录按位置分开：句里第 2 个起记录键里词后面加「 #2」（`occKey`），记录带 `nth`（`history.ts`），第 1 个不加，老记录照旧认；书里标注按 nth 标第几个（`marks.ts`）；生词预读每一处单独算（`prefetch.ts` 的 `findVocabAll`，跳过的只有刚查的那一处）。真 AI 测试 `测试脚本\repeat_word_test.py`、`repeat_mark_test.py`、`mark_plain_ab.py`。
 - `provider.ts`：顶替「语境词典」，用我们的提示词，答案边出边显示，同一个词同一段上下文查过就直接显示。
 - `history.ts`：查过的答案存进本机 IndexedDB（库名 `odybo-ctx-lookup`），关掉 App 也在。同一本书 + 同一个选中的内容 + 同一句 + 句里同一个位置（10-24 起）算查过，直接显示并标「本机记录」。同一处再查一次：`createdAt` 刷新成这次的时间，`times` 加 1，`firstAt` 留第一次的时间（10-24 起记，以前的记录没有这两项 = 查过 1 次；用来以后看句子难度打分准不准，查几次的句子多半真难）。
 - `prefetch.ts`：句子预读，照小工具的 rolling_prefetch：卡片底部勾「本书句子预读」（每本书单独记，默认关；10-23 前叫「本书自动预读」；下面单独一行显示进度，句子和生词分开数，比如「预读：句子 1/1 · 生词 2/2（往后已备 2 个），完成」；生词没到补货线时只显示「生词往后已备 4 个」）后，每次查完就从选中处往后预读 3 截（20 词以内整句一截，长句切成 8～20 词的几截，长句整句另外一份），同时最多 3 个请求，存进本机。选中的正好是预读过的一截或一句、或是某一截的一半以上，直接显示并标「预读」。不预读单个的词。
-- `sentenceDifficulty.ts`（10-24）：句子难度打分，只看结构、不看生词（生词归生词预读管）。合了 Codex、agy 两份规则再补漏：长度（最多 +2）、从句个数和紧套、介词 + which、省略 that 的从句、主语长谓语晚、句首长铺垫、插入语劈开主干、倒装 / the more…the more / 强调句 / 长问句等特殊句式、熟词变味短语和短语动词（每个 +2，最多 +4，可关）、分词挂尾、绕的否定、介词一层套一层、远距离并列、几处被动、have had、下一句是 `By this I mean` 之类在接着解释它；平铺并列 -1；6 个词以内或像标题的给 0。`rollingPrefetch` 用它：「难句分数线」大于 0 时往后最多看 12 句，整句到分数线才预读，凑够「预读截数」截为止；分数和理由存进预读记录（`score`、`reasons`），以后好对照点开了哪些；卡片底部进度写「N 句简单，跳过」。验的脚本在 `D:\Tools\CtxLookup\讨论-句子难度\run_score.mjs`。
+- `sentenceDifficulty.ts`（10-24）：句子难度打分，只看结构、不看生词（生词归生词预读管）。合了 Codex、agy 两份规则再补漏：长度（最多 +2）、从句个数和紧套、介词 + which、省略 that 的从句、主语长谓语晚、句首长铺垫、插入语劈开主干、倒装 / the more…the more / 强调句 / 长问句等特殊句式、熟词变味短语和短语动词（每个 +2，最多 +4，可关）、分词挂尾、绕的否定、介词一层套一层、远距离并列、几处被动、have had、下一句是 `By this I mean` 之类在接着解释它；平铺并列 -1；6 个词以内或像标题的给 0。`rollingPrefetch` 用它：「难句分数线」大于 0 时往后最多看 12 句，整句到分数线才预读，凑够「预读截数」截为止；分数和理由存进预读记录（`score`、`reasons`），以后好对照点开了哪些；卡片底部进度写「N 句简单，跳过」。验的脚本在 `D:\Tools\readest\CtxLookup\讨论-句子难度\run_score.mjs`。
 - `settings.ts` / `SettingsPanel.tsx`：我们自己的设置页（设置窗口最后一个标签「语境查词」），存在本机 localStorage：预读截数（默认 3）、难句分数线（默认 4，0 = 不挑、往后挨着预读；10-24）、短句长度（默认 20 个词）、所有书句子预读（默认关）、生词预读（查过几次才预读，默认 1；最近几天，默认 30；往后备好几个，默认 5；剩几个就补，默认 2，不能大于往后备好几个减 1）、恢复默认；说明收在名字右边的 ⓘ 里点开看。预读同时查询数固定 3、不放进设置页。以后生词本的设置也放这里。
 - `vocab.ts` / `VocabPage.tsx`：生词本（设置 → 语境查词 → 生词本 >），照小工具 vocab_list，从「自己查过的」记录算出来：只收回答里【原形】写了英文的（`isVocab`，10-23 起不再数个数：提示词让 AI 判断，单个词和固定搭配写原形，普通组合写「无」，半截句子和整句用长句格式没有原形；没有【原形】这一栏的老记录还按「6 个词以内」算），按【原形】跨书合并；分「一周内 / 一个月内 / 更早」三栏（按最近一次查询）；栏里可切换排序「次数 / 最新」（10-23，选的记在 localStorage `odybo.vocabSort`，默认次数）；每行原形、次数、最近一次的意思、最近查询时间（月-日 时:分），点开看各种写法和每一次的书、时间、原句（查的词粉色加粗）；删除要点两次，删掉后再查一次会回来（再查同一处会刷新查询时间）。
-- 生词预读（在 `prefetch.ts`）：查完往后预读时（10-23 起和句子预读分开：开着底栏「生词预读」就做，不用开句子预读；只开句子预读时不问生词），从选中处往后找到本章末尾（10-23 起，原来只看往后那几截；`selection.ts` 选中时用 `context-paragraph.js` 的 `blocksAfter` 记下往后各块，PDF 没有就退回上下文里往后那几段），保持往后有「往后备好几个」`vocabPerRun`（默认 5）个生词已经有答案（预读过的、自己在那一句查过的都算；同一个词在不同句子里各算一个），只剩「剩几个就补」`vocabRefillAt`（默认 2）个或更少时才把缺的一次补满、不管在哪一段都合成一次请求（`prefetch.ts` 的 `vocabAhead`），没到就不问；查完词先把这次的记录存好再往后找（`provider.ts` 的 `kickPrefetch`），刚查的词这一轮就算生词；找的是生词本里查过至少 N 次（设置「查过几次才预读」`vocabMinCount`，默认 1，先定 2，平板上 2 次以上只有 9 个词，开发者 10-23 改 1；次数按不同的地方算，同一处再查不加；10-23 起，原来是「生词本前 20 个」）、最近 D 天（默认 30）查过的词，预读「这个词在这一句里」（「往后备好几个」设 0 = 不预读生词）；句子的请求里也提醒 AI 一定解释这些生词（照小工具 vocab_hint）。10-23 起改成短问（原来每个词单独发整份 system，花费和自己查一次差不多）：同一段里的生词合成一次请求，system 用短提示词 `VOCAB_PREFETCH_PROMPT`（`prompt.ts`，WebDAV `vocab_prefetch.txt`），用户消息 `buildVocabPrompt` 每个词附所在句和前后各一句（可以跨段），不发整段；AI 每个词回一行「编号. 词 | 音标 | 这里的意思 | 原形 | 构词」，编号和词都对上才存，改写成和查词一样的栏目（`vocabRowToAnswer`），记录带 `short: true`，卡片、书里标注、生词本照旧认。找生词时查过的写法先去掉标点（`day—simple` 原来被当成一个词找）。真 AI 测试：`D:\Tools\CtxLookup\测试脚本\vocab_short_test.py`（用户消息拼法和 `buildVocabPrompt` 一字不差）。点到这个词时直接显示，标「预读（生词）」；短答案（`prefetch.ts` 的 `isShortAnswer`：有【这里的意思】、没有【为什么】【整句翻译】，用上后记进「自己查过的」那份也一样认）下面有「完整解释」按钮，点了按自己选中查词那样用长提示词问一次（`provider.ts` 的 `askAI`），卡片换成完整的，记录也换成完整的，书里标注跟着换。预读的答案被用上时也记进「自己查过的」。
+- 生词预读（在 `prefetch.ts`）：查完往后预读时（10-23 起和句子预读分开：开着底栏「生词预读」就做，不用开句子预读；只开句子预读时不问生词），从选中处往后找到本章末尾（10-23 起，原来只看往后那几截；`selection.ts` 选中时用 `context-paragraph.js` 的 `blocksAfter` 记下往后各块，PDF 没有就退回上下文里往后那几段），保持往后有「往后备好几个」`vocabPerRun`（默认 5）个生词已经有答案（预读过的、自己在那一句查过的都算；同一个词在不同句子里各算一个），只剩「剩几个就补」`vocabRefillAt`（默认 2）个或更少时才把缺的一次补满、不管在哪一段都合成一次请求（`prefetch.ts` 的 `vocabAhead`），没到就不问；查完词先把这次的记录存好再往后找（`provider.ts` 的 `kickPrefetch`），刚查的词这一轮就算生词；找的是生词本里查过至少 N 次（设置「查过几次才预读」`vocabMinCount`，默认 1，先定 2，平板上 2 次以上只有 9 个词，开发者 10-23 改 1；次数按不同的地方算，同一处再查不加；10-23 起，原来是「生词本前 20 个」）、最近 D 天（默认 30）查过的词，预读「这个词在这一句里」（「往后备好几个」设 0 = 不预读生词）；句子的请求里也提醒 AI 一定解释这些生词（照小工具 vocab_hint）。10-23 起改成短问（原来每个词单独发整份 system，花费和自己查一次差不多）：同一段里的生词合成一次请求，system 用短提示词 `VOCAB_PREFETCH_PROMPT`（`prompt.ts`，WebDAV `vocab_prefetch.txt`），用户消息 `buildVocabPrompt` 每个词附所在句和前后各一句（可以跨段），不发整段；AI 每个词回一行「编号. 词 | 音标 | 这里的意思 | 原形 | 构词」，编号和词都对上才存，改写成和查词一样的栏目（`vocabRowToAnswer`），记录带 `short: true`，卡片、书里标注、生词本照旧认。找生词时查过的写法先去掉标点（`day—simple` 原来被当成一个词找）。真 AI 测试：`D:\Tools\readest\测试脚本\vocab_short_test.py`（用户消息拼法和 `buildVocabPrompt` 一字不差）。点到这个词时直接显示，标「预读（生词）」；短答案（`prefetch.ts` 的 `isShortAnswer`：有【这里的意思】、没有【为什么】【整句翻译】，用上后记进「自己查过的」那份也一样认）下面有「完整解释」按钮，点了按自己选中查词那样用长提示词问一次（`provider.ts` 的 `askAI`），卡片换成完整的，记录也换成完整的，书里标注跟着换。预读的答案被用上时也记进「自己查过的」。
 - 查词卡片开头一行（音标）右边「删除」（10-23）：所有查词都有，点两次才删；删这条记录和这一处用过的预读，拆掉书里这一处的标注，关卡片，再选会重新问 AI；删除记号（`history.ts` 的 `odybo.removedRecords`）跟着 `state.json` 同步，别的设备照着删、也不会再拉回来。
 - 查词卡片底下（单词和短语）：「移出生词本」（再查会回来）、「忽略」（再查也不进生词本，生词本「已忽略」栏可恢复）；点透镜小字查的也直接进生词本（开发者 10-21：划词、点透镜都说明不认识），没有「加入生词本」按钮；最右边「生词本」直接打开生词本（`vocabLink.ts` 的 `openVocabBook`；`provider.ts` 会被打进服务端代码，不能直接引用 `SettingsPanel.tsx` 这类界面代码，否则安卓正式打包报错，网页开发版查不出来）。
 - `marks.ts`：在书里标出生词：预读过的（同一本书、同一个词、同一句）和自己查过的单词、短语（点透镜查的也算；忽略了的、移出生词本的不标），照透镜的做法包成 `<ruby class="wl-gloss odybo-vocab">`，字上面显示这一句里的解释（【这里的意思】第一个分句，10 个字以内整个留，更长在 10 字内最后一个「、」处截）或一个点；单个词粉色，词组（两个词以上）蓝色，词组下面可以加一条蓝色虚线（底栏「词组下划虚线」开关，设置项 `phraseUnderline`，10-23）；标注不许中间换行（行尾的词组原来会从单词中间断开）；点和解释小字可以往下挪几像素（底栏「点的位置」，设置项 `markOffset`，默认 0，10-23：上一行词组的虚线和这一行的点会叠在两行之间）；同一个词透镜也标了就换成我们的。点一下走透镜那条路直接查。只用于 EPUB 这类能重排的书。查词卡片开着、或者正选着文字时不动书里的标注（包词会改动选中的那段文字，Readest 当成选区没了会把卡片关掉——10-21 开发者遇到的「卡片自己关」），等卡片关了、选区取消了再标（每 0.8 秒看一次）。重标时只改要变的（开发者 10-21：整章拆掉重标文字会跳一下）：算出这一章应该有哪些标注，和已有的按「在整章文字里的位置」比，一样的不动，只是字不同的原地改字（换标法时），不该有的拆掉，新的才包上。查词时取上下文会去掉这些标注小字。
@@ -73,14 +74,14 @@
 
 ### 类型检查
 
-在 `apps/readest-app` 下：`NODE_OPTIONS=--max-old-space-size=8192 node_modules/.bin/tsc --noEmit`，没输出就是通过（不加内存参数会内存不够）。整段上下文算法另有回归测试：`node D:\Tools\CtxLookup\整段上下文\unit.mjs`，最后一行「全部通过」。
+在 `apps/readest-app` 下：`NODE_OPTIONS=--max-old-space-size=8192 node_modules/.bin/tsc --noEmit`，没输出就是通过（不加内存参数会内存不够）。整段上下文算法另有回归测试：`node D:\Tools\readest\CtxLookup\整段上下文\unit.mjs`，最后一行「全部通过」。
 
 ### 网页版测试（大多数改动先在这里测，不用编译）
 
 1. 开网页开发服务：运行 `D:\Tools\pnpm\readest_web.cmd`，打开 `http://localhost:3300`。改代码后会自动刷新。
-2. 开探针（假 AI，不连外网、不用密钥）：`python -I D:\Tools\CtxLookup\测试脚本\ai_probe.py`，监听 `127.0.0.1:8747`。每个请求完整记进同目录的 `ai_probe.log`（看发出去的提示词、上下文对不对），回一段固定的按我们格式写的答案（【这里的意思】是「探针」，【原形】按选中的词猜）。它还把测试脚本目录里的文件放在 `http://127.0.0.1:8747/files/<文件名>`。
+2. 开探针（假 AI，不连外网、不用密钥）：`python -I D:\Tools\readest\测试脚本\ai_probe.py`，监听 `127.0.0.1:8747`。每个请求完整记进同目录的 `ai_probe.log`（看发出去的提示词、上下文对不对），回一段固定的按我们格式写的答案（【这里的意思】是「探针」，【原形】按选中的词猜）。它还把测试脚本目录里的文件放在 `http://127.0.0.1:8747/files/<文件名>`。
 3. 网页版设置里加一个自定义翻译器（OpenAI Compatible）指向探针地址，词典里打开「语境查词」拖到最上面（同「怎么用」）。
-4. 测试书 `D:\Tools\CtxLookup\测试脚本\vocab-test.epub`（书名 Word Form Test 2）：第一章 Vocab Prefetch Test 按步骤写了查哪些词测生词预读，第二章是各种词形（来自 `lemma_test.py epub` 生成的 `词形测试.epub`）。导入：在书库页用浏览器控制台从探针取文件，模拟拖进书库：
+4. 测试书 `D:\Tools\readest\测试脚本\vocab-test.epub`（书名 Word Form Test 2）：第一章 Vocab Prefetch Test 按步骤写了查哪些词测生词预读，第二章是各种词形（来自 `lemma_test.py epub` 生成的 `词形测试.epub`）。导入：在书库页用浏览器控制台从探针取文件，模拟拖进书库：
    ```js
    const blob = await (await fetch('http://127.0.0.1:8747/files/vocab-test.epub')).blob();
    const dt = new DataTransfer(); dt.items.add(new File([blob], 'vocab-test.epub', { type: 'application/epub+zip' }));
@@ -97,7 +98,7 @@
 
 探针只回固定的假答案，只能确认「发出去的内容对不对」，看不出 AI 回答得好不好。改了提示词、提问的拼法（`prompt.ts`、`prefetch.ts` 里的 `userPrompt`），或者改了从回答里取东西的地方（`marks.ts` 的标注字、`vocab.ts` 的【原形】），**交给开发者测之前，自己先用 N1 真 AI 跑一遍**（开发者 10-21：「你自己都不知道有没有问题，让我测试」）。
 
-- `D:\Tools\CtxLookup\测试脚本\real_ai_check.py`：照 Readest 代码里的写法拼请求发给 N1（密钥从 `config.json` 读，不打印）。分组：`cut` 选中长句的一截（含切断了词组的情况）、`hint` 预读整句带生词提醒、`label` 书里标注的字。改了 Readest 里的写法，这个脚本要跟着改。
+- `D:\Tools\readest\测试脚本\real_ai_check.py`：照 Readest 代码里的写法拼请求发给 N1（密钥从 `config.json` 读，不打印）。分组：`cut` 选中长句的一截（含切断了词组的情况）、`hint` 预读整句带生词提醒、`label` 书里标注的字。改了 Readest 里的写法，这个脚本要跟着改。
 - `chunk_test.py`（长句一截几种问法对比）、`lemma_test.py`（【原形】对不对）、`readest_prompt_test.py`（各种选法）也是真 AI。
 
 ### 编译安卓版
@@ -105,12 +106,12 @@
 - 只编 64 位 ARM，在 GitHub 上编（`.github/workflows/odybo-android.yml`，手动触发，约 15 分钟）。gh 命令行在 `D:\Tools\gh\bin\gh.exe`（账号 OdybO）：
   - 触发：`gh workflow run odybo-android.yml -R OdybO/readest --ref odybo`
   - 等：`gh run watch <编号> -R OdybO/readest --exit-status`；失败看 `gh run view <编号> -R OdybO/readest --log-failed`
-  - 下载：`gh run download <编号> -R OdybO/readest -D D:\Tools\readest-apk\<提交号>`，得到 `app-universal-release.apk`
-- 签名：仓库 Secrets `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_BASE64`，原件是 `D:\Tools\anx-keystore\anx.jks`。别换钥匙，换了平板上要卸载重装、记录全丢。
-- 放到 WebDAV（开发者 10-24 定）：拷到 N1 的 `\\192.168.2.2\hdd\Private\ReadestSync\odybo\apk\readest-odybo-<提交号>.apk`（WebDAV 根目录下 `odybo/apk/`，平板上用 WebDAV 下载安装）；核对两边文件指纹（哈希）一样后，删掉本机 `D:\Tools\readest-apk\<提交号>`。
-- 或者拷到平板（联想 Y700，电脑上显示 LAVIE Tab 9QHD1）：`powershell -File D:\Tools\CtxLookup\测试脚本\copy_to_tablet.ps1 -File <apk> -NewName readest-odybo-<提交号>.apk`，放到 SD 卡的 Download 目录。平板上直接覆盖安装，设置和记录都在。
+  - 下载：`gh run download <编号> -R OdybO/readest -D D:\Tools\readest\APK\<提交号>`，得到 `app-universal-release.apk`
+- 签名：仓库 Secrets `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_BASE64`，原件是 `D:\Tools\readest\签名\anx.jks`。别换钥匙，换了平板上要卸载重装、记录全丢。
+- 放到 WebDAV（开发者 10-24 定）：拷到 N1 的 `\\192.168.2.2\hdd\Private\ReadestSync\odybo\apk\readest-odybo-<提交号>.apk`（WebDAV 根目录下 `odybo/apk/`，平板上用 WebDAV 下载安装）；核对两边文件指纹（哈希）一样后，删掉本机 `D:\Tools\readest\APK\<提交号>`。
+- 或者拷到平板（联想 Y700，电脑上显示 LAVIE Tab 9QHD1）：`powershell -File D:\Tools\readest\测试脚本\copy_to_tablet.ps1 -File <apk> -NewName readest-odybo-<提交号>.apk`，放到 SD 卡的 Download 目录。平板上直接覆盖安装，设置和记录都在。
 - 包名 `com.odybo.readest`，和官方版能同时装。
 
 ### 进度和讨论记录
 
-每一步做了什么、开发者定了什么、还剩什么，记在 `D:\Tools\CtxLookup\待办.md`「以后」一节、安卓阅读器（Anx → Readest）那一条下面，按日期往下接；新功能先在那里记方案。
+开发记录与待办统一在 D:\Tools\readest，先读 README.md。旧记录在「历史归档」。

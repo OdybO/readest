@@ -61,7 +61,8 @@ const cache = new Map<string, string>(); // 内存里的一份，省得每次读
 
 /** 弹窗在查询中会把内容藏起来、没展开时只显示 4 行；我们的查词要边出边显示、整个显示。
  * 接入点：app/reader/components/annotator/DictionaryResultsView.tsx 用这个判断。 */
-export const isOdyboStreamingProvider = (id: string) => id === BUILTIN_PROVIDER_IDS.context;
+export const isOdyboStreamingProvider = (provider: DictionaryProvider) =>
+  provider === odyboContextProvider;
 
 export const odyboContextProvider: DictionaryProvider = {
   id: BUILTIN_PROVIDER_IDS.context,
