@@ -19,6 +19,7 @@ vi.mock('react-icons/io5', () => ({
   IoAccessibilityOutline: () => null,
 }));
 vi.mock('react-icons/pi', () => ({
+  PiBookOpenText: () => null,
   PiRobot: () => null,
   PiSpeakerHigh: () => null,
   PiSun: () => null,
