@@ -1,10 +1,10 @@
 // The React notebook and dictionary controls stay mounted. Only rearrange the
 // provider's own DOM, restoring the exact nodes (and listeners) on undock.
+import { columnsEnabled, columnsEvent } from './columnsToggle';
 import { useLayoutEffect, useRef } from 'react';
 
 const originals = new WeakMap<HTMLElement, () => void>();
 const contextLabels = ['整句翻译', '整句原文', '原句', '词组短语', '时态', '句子拆解', '难点'];
-const breakpoint = '(min-width: 760px)';
 
 function column(name: string, label: string) {
   const el = document.createElement('div');
@@ -33,7 +33,7 @@ export function layoutDockedAnswer(card: HTMLElement) {
   if (choices) bar.append(choices);
   if (pronunciation) bar.append(pronunciation);
   if (bar.childElementCount) card.prepend(bar);
-  if (window.matchMedia(breakpoint).matches) {
+  if (columnsEnabled()) {
     const meaning = column('definition', '释义和用法');
     const context = column('context', '语境和原句');
     const groups = new Map<string, Element[]>();
@@ -63,7 +63,7 @@ export function TopDictionary() {
   useLayoutEffect(() => {
     const panel = ref.current?.closest('.notebook-container');
     if (!panel) return;
-    const query = window.matchMedia(breakpoint);
+
     const restore = () =>
       panel
         .querySelectorAll<HTMLElement>('[data-odybo-docked] > [data-odybo-answer]')
@@ -73,9 +73,9 @@ export function TopDictionary() {
       panel.querySelectorAll<HTMLElement>('[data-odybo-docked]').forEach(layoutDockedAnswer);
     };
     arrange();
-    query.addEventListener('change', arrange);
+    window.addEventListener(columnsEvent, arrange);
     return () => {
-      query.removeEventListener('change', arrange);
+      window.removeEventListener(columnsEvent, arrange);
       restore();
     };
   }, []);
@@ -117,14 +117,13 @@ const css = `
 .odybo-cardbar [data-odybo-switch] {min-height:27px;font-size:.83em}
 .notebook-container:has([data-odybo-top]) [data-odybo-section] {margin-top:6px!important}
 .notebook-container:has([data-odybo-top]) [data-odybo-section]:first-child {margin-top:0!important}
-@media (min-width:760px){
+
  .notebook-container:has([data-odybo-top]) :is(section,ul,li,[data-testid=dict-card]):has(.odybo-columns) {height:100%;min-height:0;flex-shrink:0}
  .notebook-container:has([data-odybo-top]) [data-odybo-docked]:has(.odybo-columns){height:100%;display:flex;flex-direction:column}
- .odybo-columns {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);flex:1;min-height:0;line-height:1.48!important}
+ .odybo-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1;min-height:0;line-height:1.48!important}
  .odybo-columns > div {overflow-y:auto;overscroll-behavior:contain;min-height:0;scrollbar-width:thin;padding:2px 14px 9px 0;cursor:auto}
  .odybo-columns > :only-child {grid-column:1/-1}
  .odybo-columns > .odybo-context {padding-left:18px;padding-right:6px;border-left:1px solid color-mix(in srgb,currentColor 16%,transparent)}
-}
 @media (max-width:759px){
  .notebook-container:has([data-odybo-top]):has([data-odybo-answer]) {grid-template-rows:auto auto minmax(0,1fr)}
  .notebook-container:has([data-odybo-top]) > .select-text:has([data-odybo-answer]) > :first-child {grid-column:1/-1;grid-row:2;padding:0 10px 4px;justify-content:space-between}

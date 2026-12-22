@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { PiBookOpenText } from 'react-icons/pi';
 import { FiInfo } from 'react-icons/fi';
 import Button from '@/components/Button';
+import { ColumnsToggle } from './columnsToggle';
 import { Toggle } from '@/components/primitives/toggle';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
@@ -72,7 +73,7 @@ const Panel: React.FC<{ bookKey: string; onClose: () => void; onIntro: () => voi
   return createPortal(
     <div className='fixed inset-0 z-[60]' onClick={onClose}>
       <div
-        className='bg-base-200 text-base-content fixed bottom-20 left-1/2 w-[min(92vw,360px)] -translate-x-1/2 rounded-xl p-4 shadow-xl'
+        className='bg-base-200 text-base-content fixed bottom-20 left-1/2 max-h-[calc(100dvh-7rem)] overflow-y-auto w-[min(92vw,360px)] -translate-x-1/2 rounded-xl p-4 shadow-xl'
         onClick={(e) => e.stopPropagation()}
       >
         <div className='mb-2 text-sm font-semibold'>语境查词</div>
@@ -86,6 +87,9 @@ const Panel: React.FC<{ bookKey: string; onClose: () => void; onIntro: () => voi
         >
           这本书的介绍
         </button>
+        <Row label='顶部词典分栏' tip='仅影响本机顶部固定的词典。开启后左右各半，可分别滚动。'>
+          <ColumnsToggle />
+        </Row>
         <Row label='显示透镜' tip='Readest 自带的难词小字'>
           <Toggle
             checked={lens}

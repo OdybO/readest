@@ -5,6 +5,8 @@ import { FiInfo, FiMinus, FiPlus } from 'react-icons/fi';
 import { MdChevronRight } from 'react-icons/md';
 import VocabPage from './VocabPage';
 import { BoxedList } from '@/components/settings/primitives';
+import { screening } from './screening';
+import { ColumnsToggle } from './columnsToggle';
 import { Toggle } from '@/components/primitives/toggle';
 import { DEFAULT_SETTINGS, getSettings, saveSettings, type OdyboSettings } from './settings';
 import { takeOpenVocab } from './vocabLink';
@@ -120,6 +122,9 @@ const SyncStatusRow: React.FC<{ onPulled: () => void }> = ({ onPulled }) => {
           {st.at ? `上次同步 ${formatTime(st.at)}` : '还没同步过'}
         </span>
         <span className='text-base-content/60 text-xs'>{st.message}</span>
+        <span className='text-base-content/60 text-xs'>
+          个人筛选词库 · {screening()?.count ?? 0} 条判断
+        </span>
         <span className='text-base-content/60 text-xs'>这台设备：{deviceId()}</span>
       </div>
       <div className='flex flex-wrap items-center gap-2'>
@@ -235,6 +240,11 @@ const OdyboSettingsPanel: React.FC = () => {
         </button>
       </BoxedList>
 
+      <BoxedList>
+        <Row label='顶部词典分栏' tip='仅影响本机顶部固定的词典。开启后左右各半，可分别滚动。'>
+          <ColumnsToggle />
+        </Row>
+      </BoxedList>
       <PromptBox />
 
       <BoxedList title='同步到 WebDAV'>
@@ -307,7 +317,10 @@ const OdyboSettingsPanel: React.FC = () => {
             onChange={(v) => update({ vocabMinCount: v })}
           />
         </Row>
-        <Row label='最近几天' tip='只看最近 N 天查过的生词。太久没查的不预读。'>
+        <Row
+          label='最近几天'
+          tip='天数和查词次数仅限制查词历史。筛选为不认识的词和短语可跨书长期预读。'
+        >
           <Stepper
             value={s.vocabDays}
             min={1}

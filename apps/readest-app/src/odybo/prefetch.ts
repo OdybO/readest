@@ -17,7 +17,8 @@ import {
 } from './prompt';
 import { getPrompts } from './remotePrompts';
 import { PREFETCH_PARALLEL, getSettings } from './settings';
-import { vocabForPrefetch, type VocabEntry } from './vocab';
+import { screening, screenedMatches } from './screening';
+import { getIgnored, getDeleted, vocabForPrefetch, type VocabEntry } from './vocab';
 import { sentenceDifficulty } from './sentenceDifficulty';
 import { remarkOpenDocs } from './marks';
 import type { AheadBlock } from './selection';
@@ -389,7 +390,9 @@ const vocabAhead = async (
 ): Promise<{ ready: number; missing: VocabItem[] }> => {
   const missing: VocabItem[] = [];
   let ready = 0;
-  if (!entries.length || want <= 0) return { ready, missing };
+  const db = screening();
+  if ((!entries.length && !db) || want <= 0) return { ready, missing };
+  const excluded = new Set([...Object.keys(getIgnored()), ...Object.keys(getDeleted())]);
   // 所有句子排成一串，前一句、后一句可以跨段
   const sents: { s: string; para: string; after: boolean }[] = [];
   for (const [bi, b] of blocks.entries()) {
@@ -411,7 +414,15 @@ const vocabAhead = async (
   for (const [i, x] of sents.entries()) {
     if (!x.after) continue;
     // 同一句里同一个词出现几次就各算一个（各有各的意思，10-24）
-    for (const f of findVocabAll(x.s, entries)) {
+    const candidates = findVocabAll(x.s, entries);
+    if (db) {
+      for (const hit of screenedMatches(x.s, db, excluded)) {
+        const nth = occurrences(x.s, hit.surface).findIndex((o) => o.at === hit.at) + 1;
+        if (nth) candidates.push({ ...hit, nth });
+      }
+      candidates.sort((a, b) => a.at - b.at || b.surface.length - a.surface.length);
+    }
+    for (const f of candidates) {
       const k = `${n(f.surface)}#${f.nth}|${n(x.s)}`;
       if (seen.has(k) || isSkip(f.surface, x.s, f.nth)) continue;
       seen.add(k);
@@ -667,7 +678,7 @@ const formRe = (phrase: string) =>
 /** 一句里生词的每一处（同一个词出现两次就两条），按出现顺序；nth：同样写法在这一句里是第几个（10-24） */
 const findVocabAll = (text: string, entries: VocabEntry[]) => {
   const out: { lemma: string; surface: string; at: number; nth: number }[] = [];
-  const taken = new Set<number>();
+  const taken = new Set<string>();
   for (const e of entries) {
     for (const raw of [...e.forms, e.lemma]) {
       const cand = raw.replace(/[^A-Za-z '’-]+/g, ' ').trim();
@@ -679,8 +690,9 @@ const findVocabAll = (text: string, entries: VocabEntry[]) => {
           re.lastIndex++;
           continue;
         }
-        if (taken.has(m.index)) continue;
-        taken.add(m.index);
+        const span = m.index + '-' + m[0].length;
+        if (taken.has(span)) continue;
+        taken.add(span);
         const at = m.index;
         const nth = occurrences(text, m[0]).findIndex((o) => o.at === at) + 1 || 1;
         out.push({ lemma: e.lemma, surface: m[0], at, nth });

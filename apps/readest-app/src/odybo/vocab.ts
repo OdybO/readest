@@ -100,7 +100,7 @@ const setFlag = (kind: FlagKind, lemma: string, on: boolean, t = Date.now(), sil
   if (!silent) notifyChange({ kind: 'state' });
 };
 
-const getDeleted = () => readMap(DELETED_KEY);
+export const getDeleted = () => readMap(DELETED_KEY);
 export const getIgnored = () => readMap(IGNORED_KEY);
 export const deleteVocab = (lemma: string) => setFlag('deleted', lemma, true);
 export const undeleteVocab = (lemma: string) => setFlag('deleted', lemma, false);

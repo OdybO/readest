@@ -22,6 +22,7 @@ import {
   replaceRemoved,
   type HistoryRecord,
 } from './history';
+import { screening, screeningFile, importScreening } from './screening';
 import { onChange } from './changes';
 import { exportFlags, importFlags, replaceFlags } from './vocab';
 import { exportSettings, getSettings, importSettings, replaceSettings } from './settings';
@@ -122,12 +123,26 @@ const pull = async (c: Conn) => {
   const seen = read<Record<string, string>>(SEEN_KEY, {});
   let files = 0;
   let records = 0;
-  let devices: { name: string; path: string; isDirectory: boolean }[] = [];
+  let devices: Awaited<ReturnType<typeof c.client.listDirectory>>;
   try {
     devices = await c.client.listDirectory(c.config, c.base);
   } catch (e) {
     if ((e as { code?: string }).code === 'NOT_FOUND') return { files, records }; // 还没有人传过
     throw e;
+  }
+  // At the data root, outside device folders and overwrite cleanup.
+  const snapshot = devices.find((f) => !f.isDirectory && f.name === screeningFile);
+  if (snapshot) {
+    const sig = [snapshot.lastModified, snapshot.size].join('|');
+    if (!screening() || seen[snapshot.path] !== sig) {
+      const text = await c.client.getFile(c.config, snapshot.path);
+      if (text) {
+        importScreening(text);
+        seen[snapshot.path] = sig;
+        write(SEEN_KEY, seen);
+        files++;
+      }
+    }
   }
   for (const dev of devices) {
     if (!dev.isDirectory || dev.name === me) continue;
