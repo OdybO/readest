@@ -6,12 +6,13 @@ import { useDrag } from '@/hooks/useDrag';
 
 type Edge = 'right' | 'left' | 'top';
 type Layout = { edge: Edge; height: number; width: number };
+const defaultHeight = 100 / 3;
 const key = (narrow: boolean) => 'odybo.notebook.' + (narrow ? 'narrow' : 'wide');
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 const load = (narrow: boolean, original: string): Layout => {
   const initial: Layout = {
     edge: narrow ? 'top' : 'right',
-    height: narrow ? 43 : 28,
+    height: defaultHeight,
     width: narrow ? 48 : parseFloat(original) || 25,
   };
   try {
@@ -22,7 +23,11 @@ const load = (narrow: boolean, original: string): Layout => {
       Number.isFinite(stored.height) &&
       Number.isFinite(stored.width)
     )
-      return stored;
+      // Old builds persisted 28/43 even when only the edge was changed.
+      return {
+        ...stored,
+        height: stored.height === (narrow ? 43 : 28) ? defaultHeight : stored.height,
+      };
   } catch {
     /* local storage unavailable */
   }
@@ -57,7 +62,7 @@ export function usePinLayout(pinned: boolean, dictionary: boolean, initialWidth:
   const top = active && layout.edge === 'top';
   const left = active && layout.edge === 'left';
   const min = top
-    ? Math.min(65, Math.max(22, 25600 / viewport.height))
+    ? Math.min(defaultHeight, Math.max(22, 19200 / viewport.height))
     : narrow
       ? Math.min(42, 16000 / viewport.width)
       : Math.max(15, Math.min(30, 24000 / viewport.width));
@@ -106,6 +111,9 @@ export function usePinLayout(pinned: boolean, dictionary: boolean, initialWidth:
         width: '100%',
         maxWidth: '100%',
         height: size,
+        // Android edge-to-edge gives .full-height a !important 100vh.
+        // Clamp the actual panel and its drag handle to the same book boundary.
+        maxHeight: size,
         minWidth: 0,
       }
     : {
@@ -120,7 +128,7 @@ export function usePinLayout(pinned: boolean, dictionary: boolean, initialWidth:
     touchAction: 'none',
     zIndex: 5,
     ...(top
-      ? { top: 'auto', left: 0, bottom: '-4px', width: '100%', height: 16, cursor: 'row-resize' }
+      ? { top: 'auto', left: 0, bottom: '-10px', width: '100%', height: 24, cursor: 'row-resize' }
       : left
         ? { left: 'auto', right: '-4px' }
         : {}),
@@ -136,7 +144,7 @@ export function usePinLayout(pinned: boolean, dictionary: boolean, initialWidth:
      .notebook-container [data-odybo-switch] {max-width:100%;height:auto;white-space:normal}
      .notebook-container .notebook-header button:first-child {min-width:30px;min-height:30px}
      .notebook-container [data-dict-content] {overflow-wrap:anywhere}
-     .notebook-container .drag-bar::after {content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:4px;background:currentColor;opacity:.32;width:${top ? '44px' : '4px'};height:${top ? '4px' : '44px'}}
+     .notebook-container .drag-bar::after {content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:4px;background:currentColor;opacity:.32;width:${top ? '64px' : '4px'};height:${top ? '5px' : '44px'}}
      ${
        top
          ? `
@@ -144,8 +152,8 @@ export function usePinLayout(pinned: boolean, dictionary: boolean, initialWidth:
        .notebook-container .bottom-tab {min-height:40px;height:40px}
        .notebook-container .bottom-tab > [role=button] {margin:2px 6px 6px;padding:4px}
        .notebook-container {padding-bottom:4px}
-       .reader-content > .notebook-container {height:${size} !important;border-bottom:1px solid color-mix(in srgb,currentColor 16%,transparent)}
-       .reader-content > .books-grid,.reader-content > .sidebar-container.z-20 {align-self:flex-end;height:calc(100% - ${size}) !important}
+       .reader-content > .notebook-container {border-bottom:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+       .reader-content > .books-grid,:root .reader-content > .sidebar-container.z-20 {align-self:flex-end;height:calc(100% - ${size}) !important}
      `
          : ''
 }
