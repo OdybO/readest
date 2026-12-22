@@ -9,6 +9,7 @@
 // 设置页另有两种覆盖（开发者 10-23 定，10-25 做；都要点两次）：拉取 = 用 WebDAV 上的覆盖本机，推送 = 用本机覆盖 WebDAV。
 // 状态库和 WebDAV 函数用到时再加载（这个文件会被 provider.ts 引用，见 vocabLink.ts 的说明）。
 import {
+  addMissingHistory,
   HISTORY,
   PREFETCH,
   clearStore,
@@ -103,6 +104,10 @@ const importRecords = async (store: string, recs: { key: string; createdAt: numb
   let n = 0;
   for (const r of recs) {
     if (!r?.key || isRemoved(store, r.key, r.createdAt)) continue; // 删过的不拉回来
+    if (store === HISTORY) {
+      if (await addMissingHistory(r, true)) n++;
+      continue;
+    }
     const mine = await getRecord<{ createdAt: number }>(store, r.key);
     if (!mine || r.createdAt > mine.createdAt) {
       await putRecord(store, r, true);

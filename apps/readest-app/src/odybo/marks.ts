@@ -5,7 +5,15 @@
 // 都是按那一句存的，所以解释一定是这一句里的意思。忽略了的词不标，移出生词本的词在移出之前的记录不标。
 // 只用于 EPUB 这类能重排的书（和透镜一样，PDF 不做）。
 // 接入点：FoliateViewer.tsx 每次透镜刷新完一章后调用 markVocabInDoc(doc, book)。
-import { HISTORY, PREFETCH, listByBook, type HistoryRecord, type PrefetchRecord } from './history';
+import {
+  HISTORY,
+  PREFETCH,
+  listByBook,
+  normalizeForKey,
+  type HistoryRecord,
+  type PrefetchRecord,
+} from './history';
+import { clearPhrases, drawPhrases } from './phraseLayer';
 import { getSettings } from './settings';
 import { isDeletedBefore, isIgnored, isVocab, lemmaOf } from './vocab';
 
@@ -42,6 +50,8 @@ const unwrapOne = (ruby: Element) => {
     (ruby as HTMLElement).style.textDecoration = '';
     (ruby as HTMLElement).style.textUnderlineOffset = '';
     (ruby as HTMLElement).style.whiteSpace = '';
+    (ruby as HTMLElement).style.display = '';
+    (ruby as HTMLElement).style.position = '';
     const rt = ruby.querySelector('rt');
     if (rt) {
       rt.textContent = lensGloss;
@@ -59,6 +69,7 @@ const unwrapOne = (ruby: Element) => {
 
 /** 去掉我们的全部标注（关掉「生词预读」时） */
 const clearOurs = (doc: Document) => {
+  clearPhrases(doc);
   doc.querySelectorAll(`ruby.${OUR_CLASS}`).forEach(unwrapOne);
 };
 
@@ -137,23 +148,62 @@ const applyStyle = (
   ruby.setAttribute('data-odybo-sig', sig);
   const color = phrase ? PHRASE_COLOR : WORD_COLOR;
   if (rt) {
-    rt.textContent = label;
+    rt.textContent = gloss ? label : '';
+    rt.removeAttribute('style');
     Object.assign(rt.style, {
       color,
-      fontSize: gloss ? '0.55em' : '0.6em',
+      fontSize: gloss ? '0.55em' : 'inherit',
       fontWeight: gloss ? 'normal' : 'bold',
       textDecoration: 'none',
       // 点、小字往下挪（设置「点的位置」，开发者 10-23）：上一行词组的虚线和这一行的点会叠在两行之间
-      position: offset ? 'relative' : '',
-      top: offset ? `${offset}px` : '',
+      position: gloss ? (offset ? 'relative' : '') : 'absolute',
+      top: gloss && offset ? `${offset}px` : '',
     });
   }
   Object.assign(ruby.style, {
     textDecoration: phrase && underline ? `underline dotted ${color}` : '',
     textUnderlineOffset: phrase && underline ? '3px' : '',
     // 不许在标注中间换行：不然行尾的词组会从单词中间断开（网页上 In the end 被拆成「I」和「n the end」，上面的解释也断成两截）
-    whiteSpace: 'nowrap',
+    whiteSpace: gloss ? 'nowrap' : 'inherit',
+    display: gloss ? '' : 'inline',
+    position: gloss ? '' : 'relative',
   });
+};
+
+// 点不参与 ruby 注音排版。先一起读行高，再写样式，避免每个词都触发一次重排。
+// 跨行时内联容器的中心可能落到别行，此时和窄行距一样，用短下划线。
+const fitVocabDots = (doc: Document, offset: number, underline: boolean) => {
+  const view = doc.defaultView;
+  if (!view) return;
+  const placements = Array.from(doc.querySelectorAll<HTMLElement>(`ruby.${OUR_CLASS}`), (ruby) => {
+    const style = view.getComputedStyle(ruby);
+    const em = parseFloat(style.fontSize) || 16;
+    const height = parseFloat(style.lineHeight) || em * 1.15;
+    const space = Math.max(0, height - em * 1.05);
+    const diameter = Math.min(em * 0.23, space * 0.65);
+    const narrow = diameter < 2 || ruby.getClientRects().length !== 1;
+    const phrase = /\s/.test(ruby.textContent?.trim() ?? '');
+    return { ruby, diameter, space, narrow, phrase };
+  });
+  for (const { ruby, diameter, space, narrow, phrase } of placements) {
+    const rt = ruby.querySelector('rt');
+    if (!rt) continue;
+    const color = phrase ? PHRASE_COLOR : WORD_COLOR;
+    ruby.style.textDecoration = narrow || (phrase && underline) ? `underline dotted ${color}` : '';
+    ruby.style.textUnderlineOffset = narrow ? '0.1em' : phrase && underline ? '3px' : '';
+    const shift = Math.min(space - diameter, Math.max(0, (space - diameter) / 2 - offset));
+    Object.assign(rt.style, {
+      display: narrow ? 'none' : 'block',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      bottom: `calc(100% + ${shift}px)`,
+      width: `${diameter}px`,
+      height: `${diameter}px`,
+      borderRadius: '50%',
+      backgroundColor: color,
+      opacity: '1',
+    });
+  }
 };
 
 /** 标出这一章里预读过的生词。 */
@@ -208,7 +258,13 @@ const markWords = async (doc: Document, book: string) => {
         nth: r.nth,
       }));
     // 忽略了的不标；移出生词本的，移出之前的记录不标（再查一次又会标）
-    const recs = [...own, ...pre.map((r) => ({ ...r, at: r.createdAt }))].filter((r) => {
+    const identity = (r: { sentence: string; text: string; nth?: number }) =>
+      [normalizeForKey(r.sentence), normalizeForKey(r.text), r.nth ?? 1].join('|');
+    const existing = new Set(own.map(identity));
+    const recs = [
+      ...own,
+      ...pre.filter((r) => !existing.has(identity(r))).map((r) => ({ ...r, at: r.createdAt })),
+    ].filter((r) => {
       const lemma = lemmaOf({ word: r.text, answer: r.answer });
       return !isIgnored(lemma) && !isDeletedBefore(lemma, r.at);
     });
@@ -219,11 +275,13 @@ const markWords = async (doc: Document, book: string) => {
     let model = textModel(doc);
     const lower = model.text.toLowerCase();
     const targets: { start: number; end: number; rec: { answer: string; text: string } }[] = [];
-    const taken = new Set<number>(); // 自己查过、又预读过的同一处只标一次
+    const bySentence = new Map<string, RegExpExecArray | null>();
     for (const rec of recs) {
       const words = rec.sentence.split(/\s+/).filter(Boolean).map(escRe);
       if (!words.length) continue;
-      const sm = new RegExp(words.join('\\s+'), 'i').exec(model.text);
+      if (!bySentence.has(rec.sentence))
+        bySentence.set(rec.sentence, new RegExp(words.join('\\s+'), 'i').exec(model.text));
+      const sm = bySentence.get(rec.sentence);
       if (!sm) continue;
       const inSentence = lower.slice(sm.index, sm.index + sm[0].length);
       // 同一句里同一个词有几处时，标记录里的第几个（10-24；没有 nth 就是第 1 个）
@@ -231,13 +289,14 @@ const markWords = async (doc: Document, book: string) => {
       let wm: RegExpExecArray | null = null;
       for (let k = 0; k < (rec.nth ?? 1); k++) {
         const m = wre.exec(inSentence);
-        if (!m) break;
+        if (!m) {
+          wm = null;
+          break;
+        }
         wm = m;
       }
       if (!wm) continue;
       const start = sm.index + wm.index;
-      if (taken.has(start)) continue;
-      taken.add(start);
       targets.push({ start, end: start + wm[0].length, rec });
     }
     const gloss = st.vocabMarkStyle === 'gloss';
@@ -253,7 +312,41 @@ const markWords = async (doc: Document, book: string) => {
         st.phraseUnderline,
         st.markOffset,
       );
-    const want = new Map(targets.map((t) => [`${t.start}:${t.end}`, t]));
+    const separate =
+      !gloss &&
+      st.phraseUnderline &&
+      !!doc.defaultView.Highlight &&
+      !!doc.defaultView.CSS.highlights;
+    const phrases = separate ? targets.filter(isPhrase) : [];
+    const words: typeof targets = [];
+    const finish = () => {
+      if (!gloss) fitVocabDots(doc, st.markOffset, st.phraseUnderline);
+      if (phrases.length) drawPhrases(doc, phrases, words, textModel(doc).locate);
+      else clearPhrases(doc);
+    };
+    const want = new Map<string, (typeof targets)[number]>();
+    let lastEnd = 0;
+    for (const t of targets.sort((a, b) => a.start - b.start || b.end - a.end)) {
+      if (separate && isPhrase(t)) continue;
+      if (t.start < lastEnd) continue;
+      const start = model.locate(t.start);
+      const end = model.locate(t.end, true);
+      if (!start || !end) continue;
+      // 斜体、链接等边界不可直接包成一个 ruby，保留其中能独立标记的词。
+      // 已有的本程序标记则可能在下面解包，届时它们会重新合成一个文本节点。
+      if (start.node !== end.node) {
+        const outside = (node: Text) => {
+          const parent = node.parentElement;
+          return parent?.matches(`ruby.${OUR_CLASS}:not([data-odybo-lens])`)
+            ? parent.parentElement
+            : parent;
+        };
+        if (outside(start.node) !== outside(end.node)) continue;
+      }
+      want.set(`${t.start}:${t.end}`, t);
+      words.push(t);
+      lastEnd = t.end;
+    }
     let removed = false;
     for (const ruby of [...doc.querySelectorAll(`ruby.${OUR_CLASS}`)]) {
       const { first, len } = baseOf(ruby);
@@ -268,14 +361,17 @@ const markWords = async (doc: Document, book: string) => {
       want.delete(key);
       style(ruby as HTMLElement, ruby.querySelector('rt'), t); // 样子没变就什么都不做
     }
-    if (!want.size) return;
+    if (!want.size) {
+      finish();
+      return;
+    }
     if (removed) model = textModel(doc); // 拆过的地方文字节点变了，重新算位置
     // 从后往前包，前面的位置不受影响
     const todo = [...want.values()].sort((a, b) => b.start - a.start);
     for (const t of todo) {
       const s = model.locate(t.start);
       const e = model.locate(t.end, true);
-      if (!s || !e || s.node !== e.node) continue;
+      if (!s || !e || s.node !== e.node || e.offset > e.node.length) continue;
       const lens = s.node.parentElement?.closest(`ruby.${LENS_CLASS}`) as HTMLElement | null;
       if (lens && !lens.classList.contains(OUR_CLASS)) {
         // 同一个词透镜也标了：换成我们的（只显示一层），记下透镜原来的提示，清掉时还原
@@ -302,6 +398,7 @@ const markWords = async (doc: Document, book: string) => {
         // 文档同时被改了：这一个不标
       }
     }
+    finish();
   } catch (e) {
     console.warn('[odybo] 标生词失败', e);
   }
@@ -325,6 +422,14 @@ const markSentenceDots = async (doc: Document, book: string) => {
           (r) => r.kind === 'sent' || r.kind === 'chunk',
         )
       : [];
+    const manual = st.sentenceDots
+      ? (await listByBook<HistoryRecord>(HISTORY, book)).filter(
+          (r) =>
+            r.sentence &&
+            normalizeForKey(r.word) === normalizeForKey(r.sentence) &&
+            /【翻译】\s*[^\s【]/.test(r.answer),
+        )
+      : [];
     if (!doc.defaultView) return;
     if (busy(doc)) return markLater(doc, book);
     const model = textModel(doc);
@@ -338,9 +443,22 @@ const markSentenceDots = async (doc: Document, book: string) => {
     };
     // 这一章应该有哪些点：key = 点的位置（句子或一截的末尾）
     const want = new Map<string, { start: number; end: number; whole: boolean }>();
-    for (const r of recs.filter((x) => x.kind === 'sent')) {
-      const at = find(r.text);
-      if (at) want.set(String(at.end), { ...at, whole: true });
+    const whole = new Set([
+      ...recs.filter((x) => x.kind === 'sent').map((x) => x.text),
+      ...manual.map((r) => r.sentence),
+    ]);
+    for (const text of whole) {
+      const first = find(text);
+      if (!first) continue;
+      want.set(String(first.end), { ...first, whole: true });
+      // 章名和节名可能只有大小写不同，共用一份缓存。不要把正文中的同名片段也标为整句。
+      const headings = 'h1,h2,h3,h4,h5,h6';
+      if (!model.locate(first.start)?.node.parentElement?.closest(headings)) continue;
+      for (let at = find(text, first.end); at; at = find(text, at.end)) {
+        const heading = model.locate(at.start)?.node.parentElement?.closest(headings);
+        if (heading && normalizeForKey(heading.textContent || '') === normalizeForKey(text))
+          want.set(String(at.end), { ...at, whole: true });
+      }
     }
     for (const r of recs.filter((x) => x.kind === 'chunk')) {
       const sent = find(r.sentence);

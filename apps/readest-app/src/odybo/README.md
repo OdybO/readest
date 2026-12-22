@@ -14,6 +14,9 @@
 | `src/components/settings/CustomTranslatorEditor.tsx` | OpenAI 兼容翻译器使用 ModelControls。列表、手填、测试用草稿，保存沿用原翻译器。 |
 | `apps/readest-app/.env.local`（不进 git，云编译时生成） | `NEXT_PUBLIC_SELF_HOSTED=true`，付费功能的开关全部打开 |
 | `src-tauri/gen/android/app/build.gradle.kts` | `applicationId = "com.odybo.readest"`，和官方版能同时装 |
+| `src/odybo/topDictionary.tsx` | 仅固定在顶部的词典加载。用 render.ts 的栏目标签排版，provider.ts 添加操作按钮后整理，切回侧面恢复原节点。760 CSS 像素起左右列独立滚动，小屏紧凑单列。上游调整 DictionaryResultsHeader、DictionaryResultsBody 或 Notebook 时，复测顶部和左右固定，测试脚本见第三章阅读实验的第19章-双标验收目录。 |
+| `src/app/reader/components/notebook/Notebook.tsx`、`notebook/Header.tsx` | [odybo] 在现有图钉旁显示位置选择器，接入 `pinLayout.tsx`。复用 Notebook、DictionaryView、useDrag 和官方固定状态。宽窄屏分别保存布局到 odybo.notebook.wide / narrow，分界为 640 CSS 像素。升级检查 reader-content、books-grid、sidebar-container 和 notebook-container 的布局及安全区。 |
+| `src/app/reader/components/annotator/Annotator.tsx`、`src/__tests__/components/annotator/AnnotatorLookupSurfaces.test.tsx` | [odybo] 允许窄屏词典底部面板使用官方 handlePinDictionary，维持 X-Ray 的入口限制，更新竖屏断言。 |
 | `src/app/reader/components/annotator/Annotator.tsx` | 单词透镜点小字查词那条路（`handleWordLensDictionary`）：①调用 `markWordLensLookup(element, 是不是单击查词)`：点透镜小字查的记成 `lens`（只记来源，10-21 起也进生词本）；②除了 `element` 也收 `range`（单击查词、句末的点直接给选区）；③给了 `range` 时卡片标题用传进来的 `word`，不用 `range.toString()`（10-24：后者会带上透镜小字） |
 | `src/app/reader/utils/iframeEventHandlers.ts` | ①单击处理里，透镜判断后面调用 `odyboTapWord(event, bookKey)`：开着「单击查词」、点在英文单词上（不在 Readest 高亮上），就发 `wordlens-dictionary`（带 `range`）去查；点空白处、链接、脚注照旧；②`handleTouchEv` 开头调用 `odyboTwoFingerTap`：开着「单击查词」时两指轻点呼出 / 收起工具栏 |
 | `src/app/reader/components/FoliateViewer.tsx` | 章节一载入、透镜每次刷新完，调用 `markVocabInDoc(doc, 书名)` 在书里标出预读过的生词 |

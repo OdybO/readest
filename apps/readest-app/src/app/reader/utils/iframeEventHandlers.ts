@@ -2,6 +2,7 @@ import { DOUBLE_CLICK_INTERVAL_THRESHOLD_MS, LONG_HOLD_THRESHOLD } from '@/servi
 import { eventDispatcher } from '@/utils/event';
 import type { ImageViewerGesture, ViewSettings } from '@/types/book';
 import { findGlossWord } from '@/app/reader/utils/wordlensRuby';
+import { tapPhrase } from '@/odybo/phraseLayer'; // [odybo]
 import { odyboTapWord } from '@/odybo/tapLookup'; // [odybo]
 import { odyboTwoFingerTap } from '@/odybo/twoFinger'; // [odybo]
 import { TURN_GESTURE_LEFT_INSET_ATTRIBUTE } from './brightnessGesture';
@@ -770,6 +771,7 @@ export const handleClick = (
 
     // Word Lens: tapping a glossed word looks it up in the dictionary. Checked
     // after the drag/long-hold guards so only a clean single tap triggers it.
+    if (!isFixedLayout && tapPhrase(event, bookKey)) return; // [odybo] 单词和短语分层命中
     const glossWord = findGlossWord(element);
     if (glossWord) {
       const ruby = element?.closest('ruby.wl-gloss') ?? null;

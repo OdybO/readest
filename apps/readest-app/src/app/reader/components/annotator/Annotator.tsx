@@ -3068,9 +3068,10 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
                 xrayOnly={dictionaryXRayOnly}
                 onDismiss={handleDismissPopupShowToolbar}
                 onManage={onManage}
-                // The Notebook pins beside the page from 640 px wide, as on a
-                // phone in landscape, which is too short for the popup (#7789).
-                onPin={window.innerWidth >= 640 ? handlePinDictionary : undefined}
+                // [odybo] Phone dictionaries pin above the book by default.
+                onPin={
+                  !dictionaryXRayOnly || window.innerWidth >= 640 ? handlePinDictionary : undefined
+                }
               />
             );
           }

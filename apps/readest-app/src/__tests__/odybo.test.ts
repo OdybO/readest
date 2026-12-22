@@ -11,14 +11,16 @@ describe('odybo reading', () => {
     localStorage.clear();
   });
 
-  it('leaves all details visible below meaning and translation', () => {
+  it('keeps all details and puts the translation immediately before the original', () => {
     const el = document.createElement('div');
     renderAnswer(
       el,
       '【这里的意思】河岸\n【为什么】在河边\n【构词】词根\n【整句翻译】她坐在岸边。',
-      { word: 'bank', sentence: '', done: true },
+      { word: 'bank', sentence: 'She sat on the bank.', done: true },
     );
-    expect(el.textContent).toMatch(/河岸.*她坐在岸边。.*在河边.*词根/);
+    expect(el.textContent).toMatch(
+      /意思河岸.*在河边.*词根.*整句翻译她坐在岸边。原句She sat on the bank/,
+    );
   });
 
   it('allows taps next to docked results but guards popups and selections', () => {

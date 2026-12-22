@@ -1,3 +1,4 @@
+import { usePinLayout } from '@/odybo/pinLayout'; // [odybo]
 import clsx from 'clsx';
 import dynamic from 'next/dynamic';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -67,7 +68,13 @@ const Notebook: React.FC = () => {
 
   // As the sidebar decides it: a sheet on a phone-width window, and on a
   // tablet a panel that can pin beside the page (#7730).
-  const isMobile = window.innerWidth < 640;
+  // [odybo] Keep the built-in Notebook mounted when the dictionary changes edges.
+  const pin = usePinLayout(
+    isNotebookPinned,
+    notebookActiveTab === 'dictionary',
+    settings.globalReadSettings.notebookWidth,
+  );
+  const isMobile = pin.narrow && !pin.active;
   const [isFullHeightInMobile, setIsFullHeightInMobile] = useState(isMobile);
 
   const hideNotebook = useCallback(() => {
@@ -113,7 +120,9 @@ const Notebook: React.FC = () => {
   useEffect(() => {
     setNotebookWidth(settings.globalReadSettings.notebookWidth);
     // As the sidebar does, a phone opens the book without the pinned panel over it.
-    const pinned = !isMobile && settings.globalReadSettings.isNotebookPinned;
+    const pinned =
+      (!pin.narrow || settings.globalReadSettings.notebookActiveTab === 'dictionary') &&
+      settings.globalReadSettings.isNotebookPinned; // [odybo]
     setNotebookPin(pinned);
     setNotebookVisible(pinned);
     if (settings.globalReadSettings.notebookActiveTab) {
@@ -239,7 +248,13 @@ const Notebook: React.FC = () => {
           })}px`,
           // iPhone Duo's status-bar strip reports as a large left/right inset
           // (#6307). A side panel is only padded on its screen edge (right).
-          ...getPanelHorizontalInsetStyle(safeAreaInsets, isIPhoneDuo, isMobile, 'right'),
+          ...getPanelHorizontalInsetStyle(
+            safeAreaInsets,
+            isIPhoneDuo,
+            isMobile || pin.top,
+            pin.left ? 'left' : 'right',
+          ),
+          ...pin.style, // [odybo]
         }}
       >
         <style jsx>{`
@@ -263,6 +278,7 @@ const Notebook: React.FC = () => {
           onMouseDown={handleDragStart}
           onTouchStart={handleDragStart}
           onKeyDown={handleDragKeyDown}
+          {...pin.resize} // [odybo]
         />
         <div className='shrink-0'>
           {isMobile && (
@@ -286,6 +302,7 @@ const Notebook: React.FC = () => {
             isFullScreenMobile={isMobile && isFullHeightInMobile}
             handleClose={hideNotebook}
             handleTogglePin={handleTogglePin}
+            positionControl={pin.control} // [odybo]
           />
         </div>
         {notebookActiveTab === 'ai' ? (
@@ -306,7 +323,7 @@ const Notebook: React.FC = () => {
         )}
         <div
           className='shrink-0'
-          style={{ paddingBottom: `${(safeAreaInsets?.bottom || 0) / 2}px` }}
+          style={{ paddingBottom: `${pin.top ? 0 : (safeAreaInsets?.bottom || 0) / 2}px` }}
         >
           <NotebookTabNavigation activeTab={notebookActiveTab} onTabChange={handleTabChange} />
         </div>

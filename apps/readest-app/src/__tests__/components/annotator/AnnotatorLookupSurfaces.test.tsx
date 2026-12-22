@@ -1381,7 +1381,7 @@ describe('the dictionary docked in the Notebook', () => {
   // is that wide but too short for the popup, so it gets the sheet (#7789).
   test.each([
     ['a phone in landscape', 890, 411, true],
-    ['a phone in portrait', 390, 844, false],
+    ['a phone in portrait', 390, 844, true], // [odybo] portrait pin above the book
   ])('the dictionary sheet on %s (%i×%i) offers Pin to Notebook: %s', async (_name, width, height, pins) => {
     const setViewport = (w: number, hgt: number) => {
       Object.defineProperty(window, 'innerWidth', { value: w, configurable: true });

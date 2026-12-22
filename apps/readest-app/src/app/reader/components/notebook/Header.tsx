@@ -21,6 +21,7 @@ const NotebookHeader: React.FC<{
   isFullScreenMobile?: boolean;
   handleClose: () => void;
   handleTogglePin: () => void;
+  positionControl?: React.ReactNode; // [odybo]
 }> = ({
   bookKey,
   activeTab,
@@ -28,6 +29,7 @@ const NotebookHeader: React.FC<{
   isFullScreenMobile = false,
   handleClose,
   handleTogglePin,
+  positionControl, // [odybo]
 }) => {
   const _ = useTranslation();
   const iconSize15 = useResponsiveSize(15);
@@ -67,14 +69,15 @@ const NotebookHeader: React.FC<{
           title={isPinned ? _('Unpin Notebook') : _('Pin Notebook')}
           onClick={handleTogglePin}
           className={clsx(
-            'btn btn-ghost btn-circle hidden h-6 min-h-6 w-6 sm:flex',
+            'btn btn-ghost btn-circle h-6 min-h-6 w-6 sm:flex',
+            positionControl ? 'flex' : 'hidden', // [odybo]
             isPinned ? 'bg-base-300' : 'bg-base-300/65',
             'eink:bg-transparent',
           )}
         >
           {isPinned ? <MdPushPin size={iconSize15} /> : <MdOutlinePushPin size={iconSize15} />}
         </button>
-        {!isFullScreenMobile && closeButton}
+        {positionControl || (!isFullScreenMobile && closeButton)}
         <div className='ml-auto flex items-center'>
           {settings && (
             <button

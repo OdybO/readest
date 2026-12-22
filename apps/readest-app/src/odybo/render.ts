@@ -164,45 +164,80 @@ export const renderAnswer = (
   // 开头那行只该是音标：从第一个「英 /」或「美 /」开始留；没有音标（长句格式本来就没有）就整段不显示
   const headText = rawHead.join(' ');
   const ph = headText.search(/[英美]\s*\//);
-  const head = ph >= 0 ? [headText.slice(ph)] : [];
+  const header = ph >= 0 ? headText.slice(ph) : '';
+  const isMeaning = (label: string) => label === '这里的意思' || label === '意思';
+  const parts = header.match(/^([英美]\s*\/[^/]+\/)(?:\s*([英美]\s*\/[^/]+\/))?\s*(.*)$/);
+  const meaning = sections.find((sec) => isMeaning(sec.label) && !isEmptySection(sec));
+  const pos = meaning ? parts?.[3]?.trim() : '';
+  const head =
+    parts && (meaning || !parts[3])
+      ? [parts[1]!, ...(parts[2] ? [parts[2]] : [])]
+      : header
+        ? [header]
+        : [];
   const root = el('div', '', { lineHeight: '1.6' });
+  const docked = opts.done && container.hasAttribute('data-odybo-docked');
+  if (docked) root.setAttribute('data-odybo-answer', '');
   const phrases: string[] = [];
   if (head.length || opts.action) {
-    // 开头那行：音标和词性，灰色；右边放按钮（删除），竖直居中——放最上面，不用往下滑（开发者 10-23）
+    // 开头那行：英美音标，灰色；右边放按钮（删除），竖直居中——放最上面，不用往下滑（开发者 10-23）
     const row = el('div', '', {
       display: 'flex',
       alignItems: 'center',
       justifyContent: head.length ? 'space-between' : 'flex-end',
       gap: '8px',
     });
-    if (head.length) row.append(el('div', head.join(' ').replace(/^\*\s*/, ''), { color: c.dim }));
+    if (head.length) {
+      const phonetics = el('div', '', {
+        display: 'flex',
+        flexWrap: 'wrap',
+        columnGap: '1.5em',
+        color: c.dim,
+        minWidth: '0',
+      });
+      for (const phonetic of head)
+        phonetics.append(el('span', phonetic, { overflowWrap: 'anywhere' }));
+      row.append(phonetics);
+    }
+    if (docked) row.setAttribute('data-odybo-sounds', '');
     if (opts.action) row.append(opts.action);
     root.append(row);
   }
   let first = !head.length && !opts.action;
   // Only reorder the view. Keep the original answer intact for sync and vocab.
   const priority = ({ label }: Section) =>
-    label === '这里的意思' || label === '翻译' ? 0 : label === '整句翻译' ? 1 : 2;
+    isMeaning(label) || label === '翻译' ? 0 : label === '整句翻译' ? 2 : 1;
   sections.sort((a, b) => priority(a) - priority(b));
   for (const sec of sections) {
     if (sec.label === '原形' || isEmptySection(sec) || isTrivialBreakdown(sec)) continue;
     root.append(
-      el('div', sec.label, {
+      el('div', isMeaning(sec.label) ? '意思' : sec.label, {
         color: c.label,
         fontWeight: '700',
         fontSize: '0.85em',
         marginTop: first ? '0' : '10px',
       }),
     );
+    if (docked) root.lastElementChild?.setAttribute('data-odybo-section', sec.label);
     first = false;
-    for (const line of sec.lines) {
+    for (const [index, line] of sec.lines.entries()) {
       if (LIST_SECTIONS.has(sec.label)) {
         root.append(phraseLine(line, c, phrases, sec.label));
       } else if (sec.label === '翻译' && /^补充[：:]/.test(line.trim())) {
         // 选中长句一截时切断了词组，AI 在翻译下面写的「补充」（prompt.ts 的 CHUNK_RULE）：小一号、浅色，和翻译分开
         root.append(el('div', line, { color: c.dim, fontSize: '0.9em', marginTop: '2px' }));
-      } else if (sec.label === '这里的意思' || sec.label === '翻译') {
-        root.append(el('div', line, { color: c.main, fontWeight: '700', fontSize: '1.1em' }));
+      } else if (isMeaning(sec.label) || sec.label === '翻译') {
+        const definition = el('div', line, { color: c.main, fontWeight: '700', fontSize: '1.1em' });
+        if (sec === meaning && index === 0 && pos) {
+          definition.prepend(
+            el('span', pos.replace(/[：:]+$/, '') + '：', {
+              color: c.dim,
+              fontWeight: '500',
+              fontSize: '0.9em',
+            }),
+          );
+        }
+        root.append(definition);
       } else if (sec.label === '整句翻译') {
         root.append(el('div', line, { color: c.trans }));
       } else if (sec.label === '其他常见意思') {
@@ -223,11 +258,13 @@ export const renderAnswer = (
         marginTop: '10px',
       }),
     );
+    if (docked) root.lastElementChild?.setAttribute('data-odybo-section', '原句');
     root.append(sentenceView(opts.sentence, opts.word, phrases, c));
   }
   if (opts.note) {
     root.append(el('div', opts.note, { color: c.dim, fontSize: '0.75em', marginTop: '8px' }));
   }
+  if (docked && opts.note) root.lastElementChild?.setAttribute('data-odybo-section', '来源');
   container.replaceChildren(root);
 };
 

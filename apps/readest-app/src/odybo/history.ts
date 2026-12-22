@@ -120,6 +120,26 @@ export const getRecord = async <T>(store: string, key: string): Promise<T | unde
   }
 };
 
+// 预读转入历史和普通同步都只补空位。检查与插入同一事务，避免并发查词覆盖旧答案。
+export const addMissingHistory = async <T extends { key: string; createdAt: number }>(
+  rec: T,
+  silent = false,
+) => {
+  const db = await openDb();
+  const inserted = await new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction(HISTORY, 'readwrite');
+    const store = tx.objectStore(HISTORY);
+    const check = store.getKey(rec.key);
+    check.onsuccess = () => {
+      if (check.result === undefined) store.add(rec);
+    };
+    tx.oncomplete = () => resolve(check.result === undefined);
+    tx.onabort = () => reject(tx.error);
+  });
+  if (inserted && !silent) notifyChange({ kind: 'history', at: rec.createdAt });
+  return inserted;
+};
+
 /** silent：从 WebDAV 拉下来写进本机时用，不通知同步再传上去 */
 export const putRecord = async (
   store: string,

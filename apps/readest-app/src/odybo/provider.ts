@@ -20,6 +20,7 @@ import { syncSoon } from './dataSync';
 import { contextFor } from './selection';
 import { pickSentence, renderAnswer } from './render';
 import {
+  addMissingHistory,
   HISTORY,
   PREFETCH,
   deleteRecord,
@@ -51,6 +52,9 @@ import {
   resumePrefetch,
   setAutoPrefetch,
 } from './prefetch';
+
+import { layoutDockedAnswer } from './topDictionary';
+import { showChoices, viewingMarkedItem } from './phraseLayer';
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_CACHE = 200;
@@ -103,7 +107,7 @@ export const odyboContextProvider: DictionaryProvider = {
     // 句子与长句片段使用精简提示词。
     const system = systemFor(prompts.system, kindOfSelection(word, chunk));
     // 答案出完才在音标那行右边放「删除」（查词中途不放）
-    const render = (container: HTMLElement, answer: string, done: boolean, note = '') =>
+    const render = (container: HTMLElement, answer: string, done: boolean, note = '') => {
       renderAnswer(container, answer, {
         word,
         sentence,
@@ -112,6 +116,8 @@ export const odyboContextProvider: DictionaryProvider = {
         note,
         action: done && answer ? deleteButton() : undefined,
       });
+      if (done) showChoices(container, word);
+    };
     // 查过没有：同一本书 + 同一个选中的内容 + 同一句（找不到所在句时用整段上下文代替）+ 句里第几个（第 2 个起才带）
     const book = [sel?.bookTitle, sel?.bookAuthor].filter(Boolean).join(' / ');
     const key = historyKey(book, occKey(word, nth), sentence || context);
@@ -163,7 +169,13 @@ export const odyboContextProvider: DictionaryProvider = {
     // 又查了一次：刷新「最近查询」时间（生词本按它分栏；删掉的生词再查一次也会因此回来）
     // 自己选中再查一次：原来是点透镜查的那条也改记成自己查的（这样才进生词本）
     // 点透镜又查一次：原来已经算自己查的（或点过「加入生词本」）就保持，不降回透镜
-    if (rec)
+    // 浏览双标卡片时只读旧记录，切换卡片也不刷新计数和时间。
+    const preview =
+      viewingMarkedItem(word) ||
+      !!(
+        rec && (await getRecord(PREFETCH, prefetchKey(book, `${occKey(word, nth)} | ${sentence}`)))
+      );
+    if (rec && !preview)
       saving = saveHistory({
         ...rec,
         createdAt: Date.now(),
@@ -259,6 +271,7 @@ export const odyboContextProvider: DictionaryProvider = {
       vocabButtons(section, answer);
       if (mine) prefetchRow(section); // 没有整段上下文时不预读
       if (section.childElementCount) ctx.container.append(section);
+      layoutDockedAnswer(ctx.container);
     };
     const prefetchRow = (section: HTMLElement) => {
       const row = document.createElement('label');
@@ -375,7 +388,7 @@ export const odyboContextProvider: DictionaryProvider = {
     };
     // 预读的答案被用上了：也记进「自己查过的」（生词本才会算上这一次）
     const keep = (answer: string, model: string) =>
-      saveHistory({
+      addMissingHistory({
         key,
         book,
         word,
@@ -384,7 +397,7 @@ export const odyboContextProvider: DictionaryProvider = {
         answer,
         model,
         promptVersion: PROMPT_VERSION,
-        source: lensSource ?? 'prefetch',
+        source: 'prefetch',
         createdAt: Date.now(),
         ...(nth > 1 ? { nth } : {}),
       });
@@ -422,10 +435,8 @@ export const odyboContextProvider: DictionaryProvider = {
         await saving;
         if (ctx.signal.aborted) return ok();
         const model = config.model ?? '';
-        if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
-        previous = { answer, model };
-        cache.set(key, previous);
-        saving = saveHistory({
+        // 请求期间可能从其他设备补入了同一条记录。已有答案保留，重查只作本次展示。
+        const inserted = await addMissingHistory({
           key,
           book,
           word,
@@ -437,9 +448,20 @@ export const odyboContextProvider: DictionaryProvider = {
           source: lensSource ?? 'lookup',
           createdAt: Date.now(),
           ...(nth > 1 ? { nth } : {}),
-          ...(rec ? { times: (rec.times ?? 1) + 1, firstAt: rec.firstAt ?? rec.createdAt } : {}),
-        }).then(() => remarkOpenDocs(book));
-        render(ctx.container, answer, true, '本次查询 · ' + current());
+        });
+        if (inserted) {
+          if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
+          previous = { answer, model };
+          cache.set(key, previous);
+          remarkOpenDocs(book);
+        }
+        if (ctx.signal.aborted) return ok();
+        render(
+          ctx.container,
+          answer,
+          true,
+          (inserted ? '本次查询 · ' : '仅预览，已保留原记录 · ') + current(),
+        );
         footer(answer);
         kickPrefetch();
       } catch (err) {
@@ -494,12 +516,24 @@ export const odyboContextProvider: DictionaryProvider = {
     }
     // 选中的是预读过的一截或一句（至少 3 个词），或者按生词预读过的「这个词在这一句里」
     const pre =
-      (await findPrefetched(book, word)) ?? (await findPrefetchedWord(book, word, sentence, nth));
+      (await findPrefetchedWord(book, word, sentence, nth)) ?? (await findPrefetched(book, word));
     if (ctx.signal.aborted) return { ok: false, reason: 'error', message: 'aborted' };
     if (pre) {
+      const inserted = await keep(pre.answer, pre.model).catch((error) => {
+        console.warn('[odybo] 保存预读记录失败', error);
+        return false;
+      });
+      if (ctx.signal.aborted) return ok();
+      if (!inserted) {
+        const saved = await findHistory(key);
+        if (saved) {
+          showSaved(saved, '本机记录');
+          return ok();
+        }
+      }
       previous = pre;
       cache.set(key, pre);
-      saving = keep(pre.answer, pre.model);
+
       showSaved(pre, pre.note);
       kickPrefetch(); // 预读的答案记进「自己查过的」之后再往后预读
       return { ok: true, headword: word, sourceLabel: translator.name };
