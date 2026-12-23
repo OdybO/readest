@@ -1,11 +1,12 @@
 // 「语境查词」设置页：挂在 Readest 设置窗口的标签里（接入点：components/settings/SettingsDialog.tsx）。
 // 用 Readest 的设置卡片样式；说明收在名字右边的 ⓘ 里，点一下才显示。以后生词本的设置也放这里。
+import { ReadingHelp, screeningTip } from './ReadingHelp';
 import React, { useState } from 'react';
 import { FiInfo, FiMinus, FiPlus } from 'react-icons/fi';
 import { MdChevronRight } from 'react-icons/md';
 import VocabPage from './VocabPage';
 import { BoxedList } from '@/components/settings/primitives';
-import { screening } from './screening';
+
 import { ColumnsToggle } from './columnsToggle';
 import { Toggle } from '@/components/primitives/toggle';
 import { DEFAULT_SETTINGS, getSettings, saveSettings, type OdyboSettings } from './settings';
@@ -122,9 +123,7 @@ const SyncStatusRow: React.FC<{ onPulled: () => void }> = ({ onPulled }) => {
           {st.at ? `上次同步 ${formatTime(st.at)}` : '还没同步过'}
         </span>
         <span className='text-base-content/60 text-xs'>{st.message}</span>
-        <span className='text-base-content/60 text-xs'>
-          个人筛选词库 · {screening()?.count ?? 0} 条判断
-        </span>
+        <ReadingHelp label='个人词库' tip={screeningTip} />
         <span className='text-base-content/60 text-xs'>这台设备：{deviceId()}</span>
       </div>
       <div className='flex flex-wrap items-center gap-2'>
@@ -307,7 +306,7 @@ const OdyboSettingsPanel: React.FC = () => {
       <BoxedList title='生词预读'>
         <Row
           label='查过几次才预读'
-          tip='生词本里查过 N 次以上的词才预读（在不同的地方查才算，同一处再查不加）。第一次查的那一处本来就标着。'
+          tip='仅靠查词记录加入的词，查过 N 次以上才预读。筛选为学习中的词不受此限制（在不同的地方查才算，同一处再查不加）。第一次查的那一处本来就标着。'
         >
           <Stepper
             value={s.vocabMinCount}

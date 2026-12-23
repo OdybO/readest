@@ -4,6 +4,8 @@ const key = 'odybo.screening.v1';
 type Decision = 'yes' | 'no';
 type Snapshot = {
   version: number;
+  updatedAt?: number;
+  revisions?: Record<string, number>;
   words: Record<string, Record<string, Decision>>;
   phrases: Record<string, Decision>;
   forms: Record<string, string>;
@@ -41,16 +43,92 @@ function index(d: Snapshot) {
     max = Math.max(max, parts.length);
   }
   if (!count) throw Error('筛选词库为空');
-  return { forms, words, phrases, max, count, decisions: new Map(Object.entries(d.phrases)) };
+  const revisions = new Map(Object.entries(d.revisions ?? {}));
+  for (const [name, t] of revisions)
+    if (!name || !Number.isSafeInteger(t) || t < 0) throw Error('筛选时间无效');
+  return {
+    revisions,
+    forms,
+    words,
+    phrases,
+    max,
+    count,
+    decisions: new Map(Object.entries(d.phrases)),
+  };
 }
 type Index = ReturnType<typeof index>;
 let cached: Index | undefined;
 let source: string | undefined;
-export function importScreening(text: string) {
-  const next = index(JSON.parse(text));
-  localStorage.setItem(key, text);
+export function exportScreening(): Snapshot | undefined {
+  const raw = localStorage.getItem(key);
+  return raw ? JSON.parse(raw) : undefined;
+}
+// A v1 file without dates is the original baseline. Later partial tests carry
+// updatedAt (ms); synced device snapshots preserve per-term revisions.
+export function importScreening(text: string, modified = Date.now(), replica = false) {
+  const incoming: Snapshot = JSON.parse(text);
+  index(incoming);
+  const old = exportScreening();
+  if (old) index(old);
+  const revisions = { ...old?.revisions };
+  const merged: Snapshot = {
+    version: 1,
+    words: { ...old?.words },
+    phrases: { ...old?.phrases },
+    forms: { ...incoming.forms, ...old?.forms },
+    revisions,
+  };
+  const stamp = incoming.updatedAt;
+  if (stamp !== undefined && (!Number.isSafeInteger(stamp) || stamp < 0))
+    throw Error('筛选时间无效');
+  const accept = (term: string, changed: boolean) => {
+    const at =
+      incoming.revisions?.[term] ?? (replica ? 0 : (stamp ?? (old && changed ? modified : 0)));
+    const last = revisions[term] ?? 0;
+    if (at < last || (old && last === at && replica)) return false;
+    if (at) revisions[term] = at;
+    return true;
+  };
+  for (const [base, group] of Object.entries(incoming.words)) {
+    const prev = old?.words[base];
+    if (
+      !prev ||
+      accept(
+        base,
+        Object.entries(group).some(([w, v]) => prev[w] !== v),
+      )
+    ) {
+      if (!prev) accept(base, true);
+      const combined = { ...prev, ...group };
+      // A dated retest gives the whole lemma one decision. Keep all spellings.
+      if (!replica && revisions[base]) {
+        const value = Object.values(group).includes('no') ? 'no' : 'yes';
+        for (const raw of Object.keys(combined)) combined[raw] = value;
+      }
+      merged.words[base] = combined;
+    }
+  }
+  for (const [phrase, value] of Object.entries(incoming.phrases)) {
+    const allowed = accept(phrase, old?.phrases[phrase] !== value);
+    if (!old?.phrases[phrase] || allowed) merged.phrases[phrase] = value;
+  }
+  const next = index(merged);
+  const raw = JSON.stringify(merged);
+  if (old && raw !== localStorage.getItem(key)) {
+    // Backup completes before replacing anything. A storage quota error aborts the import.
+    localStorage.setItem(
+      key + '.backup',
+      JSON.stringify({
+        snapshot: old,
+        flags: ['Deleted', 'Ignored', 'Cleared'].map((k) =>
+          localStorage.getItem('odybo.vocab' + k),
+        ),
+      }),
+    );
+  }
+  if (raw !== localStorage.getItem(key)) localStorage.setItem(key, raw);
   cached = next;
-  source = text;
+  source = raw;
   return next.count;
 }
 export function screening() {

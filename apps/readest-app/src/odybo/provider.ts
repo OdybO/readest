@@ -35,6 +35,7 @@ import { getSettings } from './settings';
 import { remarkOpenDocs } from './marks';
 import {
   deleteVocab,
+  resumeLearning,
   ignoreVocab,
   isIgnored,
   isVocab,
@@ -182,9 +183,9 @@ export const odyboContextProvider: DictionaryProvider = {
     // 自己选中再查一次：原来是点透镜查的那条也改记成自己查的（这样才进生词本）
     // 点透镜又查一次：原来已经算自己查的（或点过「加入生词本」）就保持，不降回透镜
     // 浏览双标卡片时只读旧记录，切换卡片也不刷新计数和时间。
+    const fromMark = mine?.fromMark || viewingMarkedItem(word);
     const preview =
-      mine?.fromMark ||
-      viewingMarkedItem(word) ||
+      fromMark ||
       !!(
         rec && (await getRecord(PREFETCH, prefetchKey(book, `${occKey(word, nth)} | ${sentence}`)))
       );
@@ -374,7 +375,7 @@ export const odyboContextProvider: DictionaryProvider = {
         btnVocab.textContent = removed ? `已移出生词本 · 点击放回` : '移出生词本';
         btnVocab.className = `btn btn-sm ${removed ? 'btn-active' : 'btn-outline'}`;
         btnVocab.disabled = ignored;
-        btnIgnore.textContent = ignored ? `已忽略 · 点击取消` : '忽略这个词';
+        btnIgnore.textContent = ignored ? `已掌握 · 恢复学习` : '标为已掌握';
         btnIgnore.className = `btn btn-sm ${ignored ? 'btn-active' : 'btn-outline'}`;
       };
       for (const b of [btnVocab, btnIgnore, btnBook]) b.type = 'button';
@@ -462,6 +463,7 @@ export const odyboContextProvider: DictionaryProvider = {
           createdAt: Date.now(),
           ...(nth > 1 ? { nth } : {}),
         });
+        if (!fromMark && isVocab(answer, word)) resumeLearning(lemmaOf({ word, answer }));
         if (inserted) {
           if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
           previous = { answer, model };
@@ -522,6 +524,8 @@ export const odyboContextProvider: DictionaryProvider = {
       return ok();
     };
     if (hit) {
+      if (!fromMark && isVocab(hit.answer, word))
+        resumeLearning(lemmaOf({ word, answer: hit.answer }));
       cache.set(key, hit);
       showSaved(hit, '本机记录');
       kickPrefetch();
@@ -544,6 +548,8 @@ export const odyboContextProvider: DictionaryProvider = {
           return ok();
         }
       }
+      if (!fromMark && isVocab(pre.answer, word))
+        resumeLearning(lemmaOf({ word, answer: pre.answer }));
       previous = pre;
       cache.set(key, pre);
 

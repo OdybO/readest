@@ -1,6 +1,7 @@
 // 阅读界面底部工具栏里我们的按钮：点开一个小面板，几个开关——显示透镜、生词预读、生词标法、词组下划虚线、点的位置、单击查词、本书句子预读。
 // 接入点：footerbar/NavigationBar.tsx（手机 / 平板底栏）和 footerbar/DesktopFooterBar.tsx（电脑底栏）各放一个 <OdyboToolbarButton>。
 // 面板用 portal 挂到页面最外层，免得被底栏的滚动区域裁掉。
+import { cardTip } from './ReadingHelp';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PiBookOpenText } from 'react-icons/pi';
@@ -134,7 +135,7 @@ const Panel: React.FC<{ bookKey: string; onClose: () => void; onIntro: () => voi
               />
             </Row>
             {s.vocabPrefetch && (
-              <Row label='滚动词卡'>
+              <Row label='滚动词卡' tip={cardTip}>
                 <select
                   aria-label='滚动词卡'
                   className='select select-sm select-bordered'

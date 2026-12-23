@@ -49,25 +49,9 @@ const commonWords = () => {
   return common;
 };
 
-/** 去掉常见词尾，猜几个原形（players → player，played → play），用来对忽略的词 */
-const stems = (w: string) => {
-  const out = new Set([w]);
-  for (const [suf, add] of [
-    ['ies', 'y'],
-    ['es', ''],
-    ['s', ''],
-    ['ed', ''],
-    ['ed', 'e'],
-    ['ing', ''],
-    ['ing', 'e'],
-  ] as const)
-    if (w.endsWith(suf) && w.length > suf.length + 2) out.add(w.slice(0, -suf.length) + add);
-  return out;
-};
-
 const skipTap = (word: string) => {
   const w = word.toLowerCase().replace(/’/g, "'");
-  for (const s of stems(w)) if (isIgnored(s)) return true; // 忽略过的：查过也跳过
+  if (isIgnored(w)) return false; // 已掌握的词也允许主动重查
   if (!looked) loadLooked();
   if (looked?.has(w)) return false; // 常用词里自己查过的照常查
   return commonWords().has(w);

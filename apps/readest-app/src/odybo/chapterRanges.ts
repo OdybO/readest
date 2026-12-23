@@ -81,7 +81,7 @@ export function chapterContext(bookKey: string) {
   return { bookDoc, current, cursor, rows, selected, label: progress?.sectionLabel || '当前文件' };
 }
 export type Choice = { scope: Scope | 'file'; selected: number[] };
-export async function readSections(bookKey: string, choice?: Choice) {
+export async function readSections(bookKey: string, choice?: Choice, signal?: AbortSignal) {
   const { bookDoc, current, cursor, rows, selected, label } = chapterContext(bookKey);
   const file =
     choice?.scope === 'file' || ((!rows.length || selected < 0) && choice?.scope !== 'select');
@@ -108,6 +108,7 @@ export async function readSections(bookKey: string, choice?: Choice) {
         ? current.index + 1
         : bookDoc.sections.length;
     for (let i = rest ? current.index : row.index; i < end; i++) {
+      signal?.throwIfAborted();
       const section = bookDoc.sections[i];
       if (!section || (section.linear === 'no' && i !== row.index)) continue;
       const doc = cache.get(i) ?? (await section.createDocument());

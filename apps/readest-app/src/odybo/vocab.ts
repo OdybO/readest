@@ -1,9 +1,5 @@
-// 生词本：照电脑小工具的 vocab_list，从「自己查过的」记录（history）里算出来，不另外存一份。
-// 收什么：单词和短语（6 个词以内）；3 个词以上、句号结尾的整句不收。
-// 合并：按 AI 回答里的【原形】（pursuing、pursued 都算 pursue），跨书合并。
-// 排序：查询次数多的在前，次数一样按最近查询。
-// 删除（移出生词本）：记下删除时间，这个词那之前的记录都不算；以后再查一次，它会重新出现（误删也不怕）。
-// 忽略：这个词以后再查也不进生词本，在生词本「已忽略」栏里可以恢复。
+// One row per dictionary form. Context records are never removed by a learning-state change.
+import { screening } from './screening';
 import { HISTORY, listAll, normalizeForKey, type HistoryRecord } from './history';
 import { notifyChange } from './changes';
 
@@ -16,6 +12,8 @@ export interface VocabLookup {
 
 export interface VocabEntry {
   lemma: string;
+  status?: 'learning' | 'mastered' | 'deleted';
+  screened?: boolean;
   count: number;
   first: number;
   last: number;
@@ -73,7 +71,9 @@ const readMap = (key: string): Record<string, number> => {
     return {};
   }
 };
+let flagCache: FlagExport | undefined;
 const writeMap = (key: string, d: object) => {
+  flagCache = undefined;
   try {
     localStorage.setItem(key, JSON.stringify(d));
   } catch {
@@ -102,14 +102,50 @@ const setFlag = (kind: FlagKind, lemma: string, on: boolean, t = Date.now(), sil
 
 export const getDeleted = () => readMap(DELETED_KEY);
 export const getIgnored = () => readMap(IGNORED_KEY);
-export const deleteVocab = (lemma: string) => setFlag('deleted', lemma, true);
-export const undeleteVocab = (lemma: string) => setFlag('deleted', lemma, false);
-export const isIgnored = (lemma: string) => lemma in getIgnored();
-/** 这条记录（时间 t）是不是在移出生词本之前的（移出之后再查的不算） */
-export const isDeletedBefore = (lemma: string, t: number) => t <= (getDeleted()[lemma] ?? 0);
-export const ignoreVocab = (lemma: string) => setFlag('ignored', lemma, true);
-export const unignoreVocab = (lemma: string) => setFlag('ignored', lemma, false);
-
+export function canonical(term: string, db = screening()) {
+  return term
+    .split(' ')
+    .map((w) => db?.forms.get(w) ?? w)
+    .join(' ');
+}
+export const deleteVocab = (lemma: string) => setFlag('deleted', canonical(lemma), true);
+export const ignoreVocab = (lemma: string) => setFlag('ignored', canonical(lemma), true);
+export function resumeLearning(lemma: string) {
+  const l = canonical(lemma);
+  const t = Date.now();
+  setFlag('ignored', l, false, t, true);
+  setFlag('deleted', l, false, t);
+}
+export const undeleteVocab = resumeLearning;
+export const unignoreVocab = resumeLearning;
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', () => {
+    flagCache = undefined;
+  });
+function flagState(term: string) {
+  const db = screening();
+  const l = canonical(term, db);
+  const at = db?.revisions.get(l) ?? 0;
+  const state = explicitState(l, (flagCache ??= exportFlags()), at);
+  if (state) return state;
+  if (at && db) {
+    const group = db.words.get(l);
+    if (group) return [...group.values()].includes('no') ? 'learning' : 'mastered';
+    return db.decisions.get(l) === 'yes' ? 'mastered' : undefined;
+  }
+  return undefined;
+}
+export const isIgnored = (lemma: string) => flagState(lemma) === 'mastered';
+export const isDeletedBefore = (lemma: string, t: number) =>
+  explicitState(canonical(lemma), (flagCache ??= exportFlags()), t) === 'deleted' &&
+  flagState(lemma) === 'deleted';
+function explicitState(l: string, flags: FlagExport, after = 0) {
+  const a = flags.ignored[l] ?? 0,
+    b = flags.deleted[l] ?? 0;
+  const v = Math.abs(b) >= Math.abs(a) ? b : a;
+  if (!v || Math.abs(v) < after) return undefined;
+  return v < 0 ? 'learning' : v === b ? 'deleted' : 'mastered';
+}
 /** 同步用：原形 → 时间，正数 = 设上（移出 / 忽略）的时间，负数 = 取消的时间 */
 export type FlagExport = Record<FlagKind, Record<string, number>>;
 export const exportFlags = (): FlagExport => {
@@ -149,14 +185,20 @@ export const replaceFlags = (remotes: Partial<FlagExport>[]) => {
 
 export const loadVocab = async (): Promise<VocabEntry[]> => {
   const recs = await listAll<HistoryRecord>(HISTORY);
-  const deleted = getDeleted();
-  const ignored = getIgnored();
+  const db = screening();
+  const flags = exportFlags();
+  for (const group of [flags.deleted, flags.ignored]) {
+    for (const [k, v] of Object.entries(group)) {
+      const l = canonical(k, db);
+      if (Math.abs(group[l] ?? 0) < Math.abs(v)) group[l] = v;
+    }
+  }
   const groups = new Map<string, VocabEntry & { lastAnswer: string }>();
   recs.sort((a, b) => a.createdAt - b.createdAt);
   for (const r of recs) {
     if (!isVocab(r.answer, r.word)) continue; // 点单词透镜查的也算（10-21 开发者定：点了就是不认识）
-    const lemma = lemmaOf(r);
-    if (!lemma || lemma in ignored || r.createdAt <= (deleted[lemma] ?? 0)) continue;
+    const lemma = canonical(lemmaOf(r), db);
+    if (!lemma) continue;
     let g = groups.get(lemma);
     if (!g) {
       g = {
@@ -179,10 +221,52 @@ export const loadVocab = async (): Promise<VocabEntry[]> => {
     if (r.book && !g.books.includes(r.book)) g.books.push(r.book);
     g.lookups.unshift({ word: r.word, book: r.book, sentence: r.sentence, createdAt: r.createdAt });
   }
-  const out = [...groups.values()].map(({ lastAnswer, ...g }) => ({
-    ...g,
-    meaning: meaningOf(lastAnswer),
-  }));
+  const decisions = new Map<string, { at: number; known: boolean; forms: string[] }>();
+  const add = (term: string, known: boolean, forms: string[]) => {
+    const l = canonical(term, db);
+    const at = db?.revisions.get(term) ?? 0;
+    const prev = decisions.get(l);
+    if (!prev || at > prev.at || (at === prev.at && !known)) decisions.set(l, { at, known, forms });
+  };
+  if (db) {
+    for (const [base, group] of db.words)
+      add(base, ![...group.values()].includes('no'), [...group.keys()]);
+    for (const [phrase, v] of db.decisions) add(phrase, v === 'yes', [phrase]);
+  }
+  const keys = new Set([
+    ...decisions.keys(),
+    ...Object.keys(flags.deleted),
+    ...Object.keys(flags.ignored),
+  ]);
+  for (const k of keys) {
+    const lemma = canonical(k, db);
+    if (!groups.has(lemma))
+      groups.set(lemma, {
+        lemma,
+        count: 0,
+        first: 0,
+        last: 0,
+        forms: [],
+        books: [],
+        meaning: '',
+        lookups: [],
+        lastAnswer: '',
+      });
+  }
+  const out: VocabEntry[] = [...groups.values()].map(({ lastAnswer, ...g }) => {
+    const d = decisions.get(g.lemma);
+    const at = d?.at ?? 0;
+    const status =
+      explicitState(g.lemma, flags, Math.max(at, g.last)) ??
+      (d?.known && at >= g.last ? 'mastered' : 'learning');
+    return {
+      ...g,
+      forms: [...new Set([...g.forms, ...(d?.forms ?? [])])],
+      status,
+      screened: !!d,
+      meaning: meaningOf(lastAnswer),
+    };
+  });
   out.sort((a, b) => b.count - a.count || b.last - a.last);
   return out;
 };
@@ -210,5 +294,19 @@ export const formatTime = (t: number) => {
  * 次数 = 生词本里的次数：同一处再查一次不加（记录按「书 + 词 + 这一句」存），在别的地方查才加。 */
 export const vocabForPrefetch = async (minCount: number, days: number) => {
   const since = Date.now() - days * 86400000;
-  return (await loadVocab()).filter((e) => e.last >= since && e.count >= minCount);
+  const active = (await loadVocab()).filter((e) => e.status === 'learning');
+  const source = screening();
+  // Token index for thousands of screened terms; regex matching only for recent lookups.
+  const words = new Map<string, Map<string, 'no'>>();
+  const phrases = new Map<string, string>();
+  let max = 0;
+  for (const e of active) {
+    if (!e.screened) continue;
+    if (e.lemma.includes(' ')) {
+      phrases.set(e.lemma, e.lemma);
+      max = Math.max(max, e.lemma.split(' ').length);
+    } else words.set(e.lemma, new Map([[e.lemma, 'no']]));
+  }
+  const db = source ? { ...source, words, phrases, max } : undefined;
+  return { db, entries: active.filter((e) => e.last >= since && e.count >= minCount) };
 };

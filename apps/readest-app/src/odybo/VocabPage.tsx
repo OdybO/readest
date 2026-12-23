@@ -1,8 +1,3 @@
-// 生词本页面：从「语境查词」设置页里的「生词本 >」进来。
-// 三栏（一周内 / 一个月内 / 更早，按最近一次查询）；每行：原形、次数、最近一次的意思、最近查询时间；
-// 点开看各种写法和每一次查询的书、时间、原句（查的那个词粉色加粗）；可以删除（再查一次会回来）或忽略（再查也不进）。
-// 第四栏「已忽略」：忽略过的词，可以恢复。
-// 三栏里可以切换排序（开发者 10-23）：次数（多的在前，一样多按最近）/ 最新（最近查的在前）；选了记在本机 localStorage。
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScreeningSummary } from './ScreeningSummary';
 import { MdChevronLeft } from 'react-icons/md';
@@ -10,11 +5,10 @@ import {
   VOCAB_TABS,
   deleteVocab,
   formatTime,
-  getIgnored,
+  resumeLearning,
   ignoreVocab,
   inTab,
   loadVocab,
-  unignoreVocab,
   type VocabEntry,
 } from './vocab';
 
@@ -72,7 +66,9 @@ const VocabRow: React.FC<{ e: VocabEntry; onDelete: () => void; onIgnore: () => 
           <span className='text-base-content/60 ms-2 text-sm'>{e.count} 次</span>
           <span className='text-base-content/80 block truncate text-sm'>{e.meaning}</span>
         </span>
-        <span className='text-base-content/60 shrink-0 text-xs'>{formatTime(e.last)}</span>
+        <span className='text-base-content/60 shrink-0 text-xs'>
+          {e.last ? formatTime(e.last) : '未查过'}
+        </span>
       </button>
       {open && (
         <div className='space-y-2 pb-3 text-sm'>
@@ -80,7 +76,7 @@ const VocabRow: React.FC<{ e: VocabEntry; onDelete: () => void; onIgnore: () => 
             <div className='text-base-content/70'>写法：{e.forms.join('、')}</div>
           )}
           {e.lookups.map((l) => (
-            <div key={l.createdAt} className='border-base-200 border-s-2 ps-2'>
+            <div key={l.createdAt + '-' + l.sentence} className='border-base-200 border-s-2 ps-2'>
               <div className='text-base-content/60 text-xs'>
                 {l.book || '（未知书名）'}　{formatTime(l.createdAt)}
               </div>
@@ -91,10 +87,11 @@ const VocabRow: React.FC<{ e: VocabEntry; onDelete: () => void; onIgnore: () => 
           ))}
           <div className='flex justify-end gap-2'>
             <button type='button' className='btn btn-ghost btn-sm' onClick={onIgnore}>
-              忽略
+              {e.status === 'learning' ? '标为已掌握' : '恢复学习'}
             </button>
             <button
               type='button'
+              disabled={e.status === 'deleted'}
               className={`btn btn-sm ${confirming ? 'btn-error' : 'btn-ghost'}`}
               onClick={() => (confirming ? onDelete() : setConfirming(true))}
             >
@@ -109,20 +106,30 @@ const VocabRow: React.FC<{ e: VocabEntry; onDelete: () => void; onIgnore: () => 
 
 const VocabPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [list, setList] = useState<VocabEntry[] | null>(null);
-  const [tab, setTab] = useState<(typeof VOCAB_TABS)[number]['id'] | 'ignored'>('week');
-  const [ignored, setIgnored] = useState<Record<string, number>>(() => getIgnored());
+  const [tab, setTab] = useState('learning');
+  const [type, setType] = useState('all');
+  const [age, setAge] = useState('all');
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(50);
   const reload = () => {
-    setIgnored(getIgnored());
     void loadVocab().then(setList);
   };
   useEffect(reload, []);
-  const counts = useMemo(
-    () =>
-      Object.fromEntries(
-        VOCAB_TABS.map((t) => [t.id, (list ?? []).filter((e) => inTab(e, t)).length]),
-      ),
-    [list],
-  );
+  const tabs = [
+    ['learning', '学习中'],
+    ['mastered', '已掌握'],
+    ['deleted', '已删除'],
+  ] as const;
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const time = VOCAB_TABS.find((t) => t.id === age);
+    return (list ?? []).filter(
+      (e) =>
+        (type === 'all' || (type === 'phrase') === e.lemma.includes(' ')) &&
+        (!time || (e.last && inTab(e, time))) &&
+        (!q || [e.lemma, ...e.forms].some((w) => w.toLowerCase().includes(q))),
+    );
+  }, [list, type, age, query]);
   const [sortBy, setSortBy] = useState<SortBy>(loadSort);
   const chooseSort = (s: SortBy) => {
     setSortBy(s);
@@ -130,104 +137,117 @@ const VocabPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       localStorage.setItem(SORT_KEY, s);
     } catch {}
   };
-  const current = VOCAB_TABS.find((t) => t.id === tab);
-  // loadVocab 已按次数排好；选「最新」时按最近一次查询重排
-  const shown = current ? (list ?? []).filter((e) => inTab(e, current)) : [];
+  const shown = filtered.filter((e) => e.status === tab);
   if (sortBy === 'last') shown.sort((a, b) => b.last - a.last);
-  const ignoredList = Object.entries(ignored).sort((a, b) => b[1] - a[1]);
-
   return (
-    <div className='my-4 w-full space-y-4'>
-      <button type='button' className='btn btn-ghost btn-sm gap-1 ps-1' onClick={onBack}>
-        <MdChevronLeft className='h-5 w-5' />
-        生词本
-      </button>
-      <ScreeningSummary />
-      <h3 className='text-sm font-semibold'>查词记录</h3>
-      <div role='tablist' className='tabs tabs-boxed w-fit'>
-        {VOCAB_TABS.map((t) => (
+    <div className='my-2 w-full space-y-2'>
+      <div className='flex flex-wrap items-center justify-between'>
+        <button type='button' className='btn btn-ghost btn-sm gap-1 ps-1' onClick={onBack}>
+          <MdChevronLeft className='h-5 w-5' />
+          生词本
+        </button>
+        <ScreeningSummary count={list?.length} />
+      </div>
+      <input
+        aria-label='搜索词库'
+        className='input input-bordered w-full'
+        placeholder='搜索单词、词形或短语'
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setLimit(50);
+        }}
+      />
+      <div className='grid grid-cols-2 gap-2'>
+        <select
+          className='select select-sm select-bordered w-full min-w-0'
+          aria-label='词项类型'
+          value={type}
+          onChange={(e) => {
+            setType(e.target.value);
+            setLimit(50);
+          }}
+        >
+          <option value='all'>单词和短语</option>
+          <option value='word'>单词</option>
+          <option value='phrase'>短语</option>
+        </select>
+        <select
+          className='select select-sm select-bordered w-full min-w-0'
+          aria-label='查询时间'
+          value={age}
+          onChange={(e) => {
+            setAge(e.target.value);
+            setLimit(50);
+          }}
+        >
+          <option value='all'>全部时间</option>
+          {VOCAB_TABS.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div role='tablist' className='grid grid-cols-3 rounded-xl bg-base-200 p-1'>
+        {tabs.map(([id, name]) => (
           <button
-            key={t.id}
             type='button'
             role='tab'
-            className={`tab ${tab === t.id ? 'tab-active' : ''}`}
-            onClick={() => setTab(t.id)}
+            aria-selected={tab === id}
+            className={tab === id ? 'bg-base-100 rounded-lg p-2 font-semibold' : 'p-2'}
+            key={id}
+            onClick={() => {
+              setTab(id);
+              setLimit(50);
+            }}
           >
-            {t.label}（{counts[t.id] ?? 0}）
+            {name}
+            <span className='block text-xs'>{filtered.filter((e) => e.status === id).length}</span>
           </button>
         ))}
-        <button
-          type='button'
-          role='tab'
-          className={`tab ${tab === 'ignored' ? 'tab-active' : ''}`}
-          onClick={() => setTab('ignored')}
-        >
-          已忽略（{ignoredList.length}）
-        </button>
       </div>
-      {tab !== 'ignored' && (
-        <div className='flex items-center gap-2 text-sm'>
-          <span className='text-base-content/60'>排序</span>
-          <div role='tablist' className='tabs tabs-boxed tabs-sm w-fit'>
-            {SORTS.map((s) => (
-              <button
-                key={s.id}
-                type='button'
-                role='tab'
-                className={`tab ${sortBy === s.id ? 'tab-active' : ''}`}
-                onClick={() => chooseSort(s.id)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+      <div className='flex items-center justify-between'>
+        <span className='text-xs'>排序</span>
+        <div role='tablist' className='tabs tabs-boxed tabs-sm w-fit'>
+          {SORTS.map((s) => (
+            <button
+              key={s.id}
+              type='button'
+              role='tab'
+              className={`tab ${sortBy === s.id ? 'tab-active' : ''}`}
+              onClick={() => chooseSort(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
-      )}
+      </div>
       <div className='card eink-bordered border-base-200 bg-base-100 border'>
         <div className='divide-base-200 divide-y ps-4'>
-          {tab !== 'ignored' && list === null && (
-            <div className='text-base-content/60 py-4 text-sm'>读取中…</div>
-          )}
-          {tab === 'ignored' &&
-            (ignoredList.length === 0 ? (
-              <div className='text-base-content/60 py-4 text-sm'>没有忽略的词。</div>
-            ) : (
-              ignoredList.map(([lemma, t]) => (
-                <div key={lemma} className='flex min-h-14 items-center justify-between gap-3 pe-4'>
-                  <span>
-                    <span className='font-semibold'>{lemma}</span>
-                    <span className='text-base-content/60 ms-2 text-xs'>{formatTime(t)} 忽略</span>
-                  </span>
-                  <button
-                    type='button'
-                    className='btn btn-ghost btn-sm'
-                    onClick={() => {
-                      unignoreVocab(lemma);
-                      reload();
-                    }}
-                  >
-                    恢复
-                  </button>
-                </div>
-              ))
-            ))}
-          {tab !== 'ignored' && list !== null && shown.length === 0 && (
-            <div className='text-base-content/60 py-4 text-sm'>这一栏还没有生词。</div>
-          )}
-          {shown.map((e) => (
+          {list === null ? '读取中…' : !shown.length ? '没有符合条件的词项' : null}
+          {shown.slice(0, limit).map((e) => (
             <VocabRow
               key={e.lemma}
               e={e}
               onDelete={() => {
                 deleteVocab(e.lemma);
                 reload();
+                void import('./marks').then((m) => m.remarkOpenDocs());
               }}
               onIgnore={() => {
-                ignoreVocab(e.lemma);
+                if (e.status === 'learning') ignoreVocab(e.lemma);
+                else resumeLearning(e.lemma);
                 reload();
+                void import('./marks').then((m) => m.remarkOpenDocs());
               }}
             />
           ))}
+          {shown.length > limit && (
+            <button type='button' className='btn w-full' onClick={() => setLimit(limit + 50)}>
+              继续显示（共 {shown.length} 项）
+            </button>
+          )}
         </div>
       </div>
     </div>

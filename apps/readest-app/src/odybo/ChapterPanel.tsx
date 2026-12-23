@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { batchSize, scanSection, type Plan } from './chapter';
+import { openVocabBook } from './vocabLink';
+import { ReadingHelp, cardTip, screeningTip } from './ReadingHelp';
+import { useState, useEffect } from 'react';
+import { batchSize, previewRange, scanSection, type Plan } from './chapter';
 import { chapterContext, type Choice } from './chapterRanges';
 import {
   useChapterJob,
@@ -8,7 +10,6 @@ import {
   continueChapter,
   clearChapter,
 } from './chapterJob';
-import { screening } from './screening';
 
 export function ChapterPanel({
   bookKey,
@@ -38,6 +39,28 @@ export function ChapterPanel({
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [edges, setEdges] = useState<Plan['edges']>();
+  const [edgeError, setEdgeError] = useState('');
+  useEffect(() => {
+    if (!ctx || job || plan) return;
+    setEdges(undefined);
+    setEdgeError('');
+    if (scope === 'select' && !ids.length) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      previewRange(bookKey, { scope, selected: ids }, ctrl.signal)
+        .then((r) => {
+          if (!ctrl.signal.aborted) setEdges(r.edges);
+        })
+        .catch((e) => {
+          if (!ctrl.signal.aborted) setEdgeError(String(e.message));
+        });
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [ctx, job, bookKey, scope, ids, plan]);
   const scan = async () => {
     setBusy(true);
     setMsg('');
@@ -132,18 +155,33 @@ export function ChapterPanel({
       ) : (
         <>
           <div className='bg-base-100 rounded-xl p-3'>
-            <p className='text-base-content/60 text-xs'>
-              当前阅读 · 个人筛选 {screening()?.count ?? 0} 条
-            </p>
+            <ReadingHelp label='个人词库' tip={screeningTip}>
+              <button
+                type='button'
+                className='btn btn-sm btn-ghost'
+                onClick={() => {
+                  onClose();
+                  void openVocabBook();
+                }}
+              >
+                生词本 ›
+              </button>
+            </ReadingHelp>
             <p className='mt-1 font-semibold'>{ctx.rows[index]?.label || ctx.label}</p>
           </div>
           <fieldset disabled={busy}>
+            <ReadingHelp
+              label='预读范围'
+              tip={
+                '当前整章：按目录从本章开头读到下一目录项之前。\n从当前阅读位置到章末：从当前阅读位置所在的完整句子开始，跳过本章前面的内容。\n选择章节：按目录勾选一章或多章。\n按正文文件预读：读取 EPUB 内当前这一整个文件。它可能只包含半章，也可能包含多章。目录缺失或分章不准时可用。'
+              }
+            />
             {(
               [
                 ['whole', '当前整章'],
-                ['rest', '从当前句到章末'],
+                ['rest', '从当前阅读位置到章末'],
                 ['select', '选择章节'],
-                ['file', '当前正文文件'],
+                ['file', '按正文文件预读'],
               ] as const
             ).map(([v, label]) => {
               if (
@@ -151,7 +189,7 @@ export function ChapterPanel({
                 (v === 'select' && !ctx.rows.length)
               )
                 return null;
-              return (
+              const option = (
                 <label key={v} className='flex min-h-10 cursor-pointer items-center gap-3'>
                   <input
                     type='radio'
@@ -166,6 +204,16 @@ export function ChapterPanel({
                   />
                   {label}
                 </label>
+              );
+              return v === 'file' && index >= 0 ? (
+                <details key={v} className='py-2'>
+                  <summary className='cursor-pointer'>
+                    高级选项{scope === 'file' ? ' · 按正文文件预读' : ''}
+                  </summary>
+                  {option}
+                </details>
+              ) : (
+                option
               );
             })}
             {scope === 'select' && (
@@ -205,6 +253,36 @@ export function ChapterPanel({
               </div>
             )}
           </fieldset>
+          {scope === 'select' && !ids.length ? (
+            <p>请勾选章节</p>
+          ) : (
+            <div
+              className='rounded-xl bg-base-100 p-3 space-y-2'
+              data-testid='range-preview'
+              key={scope + ids.join(',')}
+            >
+              {(plan?.edges ?? edges)?.map(({ para, sentence }, i) => (
+                <details key={i + sentence}>
+                  <summary className='cursor-pointer'>
+                    <span className='text-xs text-base-content/70'>
+                      {i ? '结束位置' : '开始位置'} · 点开看段落
+                    </span>
+                    <span className='mt-1 line-clamp-2 break-words' lang='en'>
+                      {sentence.length > 175
+                        ? i
+                          ? '…' + sentence.slice(-170)
+                          : sentence.slice(0, 170) + '…'
+                        : sentence}
+                    </span>
+                  </summary>
+                  <p className='mt-2 max-h-44 overflow-auto break-words border-l-2 pl-2 leading-relaxed'>
+                    {para}
+                  </p>
+                </details>
+              )) ??
+                (edgeError || '正在读取原文…')}
+            </div>
+          )}
           <div className='text-base-content/70 text-xs'>
             {scope === 'file'
               ? '仅扫描当前 EPUB 正文文件，可能与目录章节不同。'
@@ -233,6 +311,10 @@ export function ChapterPanel({
                   </div>
                 ))}
               </div>
+              <ReadingHelp
+                label='词卡内容'
+                tip={cardTip + '\n逐词完整：每个位置单独请求完整解释，适合少量细查，通常较慢。'}
+              />
               <select
                 aria-label='词卡内容'
                 className='select select-bordered w-full'
@@ -244,8 +326,10 @@ export function ChapterPanel({
                 <option value='full'>逐词完整 · 每处单独查询</option>
               </select>
               {mode === 'batch' && (
-                <label className='flex items-center justify-between gap-2'>
-                  同时预读
+                <ReadingHelp
+                  label='同时预读'
+                  tip='一次并行发送几批。选 3 批最多同时查 30 处，通常更快。手动查词优先，已发出的批次会继续。'
+                >
                   <select
                     className='select select-bordered w-36'
                     aria-label='并发批次'
@@ -258,7 +342,7 @@ export function ChapterPanel({
                       </option>
                     ))}
                   </select>
-                </label>
+                </ReadingHelp>
               )}
               <label className='flex min-h-10 items-center gap-2'>
                 <input

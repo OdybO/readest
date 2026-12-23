@@ -22,7 +22,7 @@ import {
   replaceRemoved,
   type HistoryRecord,
 } from './history';
-import { screening, screeningFile, importScreening } from './screening';
+import { screening, screeningFile, exportScreening, importScreening } from './screening';
 import { onChange } from './changes';
 import { exportFlags, importFlags, replaceFlags } from './vocab';
 import { exportSettings, getSettings, importSettings, replaceSettings } from './settings';
@@ -69,9 +69,11 @@ const monthOf = (t?: number) => {
 
 // ---------- 本机改了什么：记下要上传的文件，1 分钟后上传 ----------
 
+let changeSeq = 0;
 const dirty = new Set<string>(read<string[]>(DIRTY_KEY, []));
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 const markDirty = (file: string) => {
+  changeSeq++;
   dirty.add(file);
   write(DIRTY_KEY, [...dirty]);
   if (pushTimer) clearTimeout(pushTimer);
@@ -137,7 +139,9 @@ const pull = async (c: Conn) => {
     if (!screening() || seen[snapshot.path] !== sig) {
       const text = await c.client.getFile(c.config, snapshot.path);
       if (text) {
-        importScreening(text);
+        importScreening(text, Date.parse(snapshot.lastModified ?? '') || Date.now());
+        dirty.add('state.json');
+        write(DIRTY_KEY, [...dirty]);
         seen[snapshot.path] = sig;
         write(SEEN_KEY, seen);
         files++;
@@ -155,6 +159,7 @@ const pull = async (c: Conn) => {
       if (text) {
         const data = JSON.parse(text);
         if (f.name === 'state.json') {
+          if (data.screening) importScreening(JSON.stringify(data.screening), 0, true);
           records += importFlags(data.flags ?? {});
           if (importSettings(data.settings)) records++;
           records += await importRemoved(data.removed ?? {});
@@ -177,7 +182,13 @@ const pull = async (c: Conn) => {
 const buildFile = async (name: string) => {
   const head = { device: deviceId(), updatedAt: Date.now() };
   if (name === 'state.json')
-    return { ...head, flags: exportFlags(), settings: exportSettings(), removed: exportRemoved() };
+    return {
+      ...head,
+      screening: exportScreening(),
+      flags: exportFlags(),
+      settings: exportSettings(),
+      removed: exportRemoved(),
+    };
   const m = name.match(/^(history|prefetch)-(\d{4}-\d{2})\.json$/);
   if (!m) return null;
   const store = m[1] === 'history' ? HISTORY : PREFETCH;
@@ -196,12 +207,13 @@ const push = async (c: Conn) => {
       dirty.delete(name);
       continue;
     }
+    const generation = changeSeq;
     const body = await buildFile(name);
     if (body) {
       await c.client.putFile(c.config, `${dir}/${name}`, JSON.stringify(body));
       n++;
     }
-    dirty.delete(name);
+    if (generation === changeSeq) dirty.delete(name);
     write(DIRTY_KEY, [...dirty]);
   }
   return n;
@@ -258,6 +270,7 @@ const pullOverwrite = async (c: Conn) => {
   }
   type State = {
     updatedAt?: number;
+    screening?: object;
     flags?: object;
     settings?: { value?: object; at?: number };
     removed?: Record<string, number>;
@@ -266,6 +279,7 @@ const pullOverwrite = async (c: Conn) => {
     .filter((x) => x.name === 'state.json')
     .map((x) => x.data as State)
     .sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0));
+  for (const s of states) if (s.screening) importScreening(JSON.stringify(s.screening), 0, true);
   await clearStore(HISTORY);
   if (c.syncPrefetch) await clearStore(PREFETCH);
   // 删除记号几台设备合起来（同一条取最晚的），先放好：下面收记录时删过的不收

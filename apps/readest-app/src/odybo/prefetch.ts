@@ -19,8 +19,8 @@ import {
 } from './prompt';
 import { getPrompts } from './remotePrompts';
 import { PREFETCH_PARALLEL, getSettings } from './settings';
-import { screening, screenedMatches } from './screening';
-import { getIgnored, getDeleted, vocabForPrefetch, type VocabEntry } from './vocab';
+import { screenedMatches } from './screening';
+import { vocabForPrefetch, type VocabEntry } from './vocab';
 import { sentenceDifficulty } from './sentenceDifficulty';
 import { remarkOpenDocs } from './marks';
 import type { AheadBlock } from './selection';
@@ -420,7 +420,7 @@ const prefetchVocabBatch = async (
 export const vocabAhead = async (
   book: string,
   blocks: AheadBlock[],
-  entries: VocabEntry[],
+  { entries, db }: Awaited<ReturnType<typeof vocabForPrefetch>>,
   /** 刚查的那一处（词、所在句、第几个）：只跳过这一处，同一个词在别处照样算（10-24 前会把后面同样写法的全跳过） */
   skip: { word: string; sentence: string; nth: number },
   want: number,
@@ -428,9 +428,9 @@ export const vocabAhead = async (
 ): Promise<{ ready: number; missing: VocabItem[] }> => {
   const missing: VocabItem[] = [];
   let ready = 0;
-  const db = screening();
+
   if ((!entries.length && !db) || want <= 0) return { ready, missing };
-  const excluded = new Set([...Object.keys(getIgnored()), ...Object.keys(getDeleted())]);
+  const excluded = new Set<string>();
   // 所有句子排成一串，前一句、后一句可以跨段
   const sents: { s: string; para: string; after: boolean }[] = [];
   for (const [bi, b] of blocks.entries()) {
@@ -606,7 +606,7 @@ export const rollingPrefetch = async (opts: {
     // 句子预读的请求里提醒 AI 一定解释这些生词（照小工具 vocab_hint）
     if (doSentences)
       for (const u of units) {
-        const found = findVocab(u.text, entries);
+        const found = findVocab(u.text, entries.entries);
         if (found.length) u.hint = [...new Set(found.map((f) => f.lemma))];
       }
     // 往后的段落：选中时记下的到本章末尾的各块；没有（PDF、退回 Readest 的前后文）就用上下文里选中处往后的那几段

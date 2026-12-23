@@ -43,10 +43,9 @@ const keys = (book: string, item: Target) => ({
   key: item.kind === 'word' ? vocabKey(book, item) : prefetchKey(book, item.text),
   history: historyKey(book, occKey(item.text, item.nth), item.sentence),
 });
-export async function scanSection(bookKey: string, choice?: Choice) {
-  const book = odyboBookName(useBookDataStore.getState().getBookData(bookKey)?.book);
-  const { blocks, label, index, pivot, offset, file } = await readSections(bookKey, choice);
-  if (!book || !blocks.length) throw Error('没有可读取的正文，请检查范围。');
+export async function previewRange(bookKey: string, choice?: Choice, signal?: AbortSignal) {
+  const { blocks, label, index, pivot, offset, file } = await readSections(bookKey, choice, signal);
+  if (!blocks.length) throw Error('没有可读取的正文，请检查范围。');
   // 从当前位置开始时保留所在整句，避免截断词组或破坏历史匹配键。
   if (choice?.scope === 'rest' && offset && blocks[0]) {
     const paragraph = blocks[0];
@@ -58,6 +57,29 @@ export async function scanSection(bookKey: string, choice?: Choice) {
     }
     blocks[0] = paragraph.slice(cut).trimStart();
   }
+
+  const body = blocks.filter((x) => x.trim());
+  if (!body.length) throw Error('没有可读取的正文，请检查范围。');
+  const prose = body.filter((x) => /[.!?]/.test(x));
+  const first = prose[0] ?? body[0]!;
+  const last = prose.at(-1) ?? body.at(-1)!;
+  return {
+    blocks: body,
+    label,
+    index,
+    pivot,
+    offset,
+    file,
+    edges: [
+      { para: first, sentence: splitSentences(first)[0] ?? first },
+      { para: last, sentence: splitSentences(last).at(-1) ?? last },
+    ],
+  };
+}
+export async function scanSection(bookKey: string, choice?: Choice) {
+  const book = odyboBookName(useBookDataStore.getState().getBookData(bookKey)?.book);
+  if (!book) throw Error('无法识别书籍');
+  const { blocks, label, index, pivot, file, edges } = await previewRange(bookKey, choice);
   const st = getSettings();
   const entries = await vocabForPrefetch(st.vocabMinCount, st.vocabDays);
   const existing = new Set(
@@ -109,6 +131,7 @@ export async function scanSection(bookKey: string, choice?: Choice) {
     label,
     index,
     file,
+    edges,
     words: words.filter(keep),
     sentences: sentences.filter(keep),
     ready: found.ready,
