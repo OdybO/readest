@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { ChapterProgress } from '@/odybo/ToolbarButton'; // [odybo] 仅在阅读时显示一次
 import React, {
   useCallback,
   useMemo,
@@ -295,6 +296,7 @@ const FooterBar: React.FC<FooterBarProps> = ({
 
   return (
     <>
+      {!isVisible && <ChapterProgress bookKey={bookKey} />}
       {/* Hover trigger area */}
       <div
         role='none'

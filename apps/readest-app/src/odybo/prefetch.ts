@@ -1,3 +1,4 @@
+import { reserve } from './pending';
 // 预读：照电脑小工具（ctx_lookup.py 的 rolling_prefetch / reading_units / prefetch_find）。
 // 在开了「本书句子预读」的书里查过东西后，后台把选中位置往后 3 截提前查好，存进本机（history.ts 的 prefetch）。
 // 生词预读另有开关（底栏「生词预读」），10-23 起和句子预读分开：没开句子预读也照样预读生词。
@@ -5,6 +6,7 @@
 // 生词另外预读（10-23 起改成短问）：同一段里出现的生词合成一次，用短提示词只问音标、这里的意思、原形、构词，
 // 每个词附所在句和前后各一句，不发整段；收到的一行改写成和查词一样的栏目再存，卡片、书里标注、生词本照旧用。
 import type { CustomTranslator } from '@/types/translation';
+import { saveBatch, knownNames, batchLimit } from './batchCards';
 import { batchLookup, recordFailure, LookupIssue } from './lookupAI';
 import {
   buildChunkPrompt,
@@ -30,7 +32,8 @@ import {
   listByBook,
   normalizeForKey as n,
   prefetchKey,
-  putRecord,
+  addChapterRecord,
+  isRemoved,
   type PrefetchRecord,
 } from './history';
 
@@ -158,7 +161,6 @@ const userPrompt = (book: string, u: Unit) =>
 const unitKey = (book: string, u: Unit) =>
   u.kind === 'word' ? prefetchKey(book, `${u.text} | ${u.sentence}`) : prefetchKey(book, u.text);
 
-const running = new Set<string>();
 let active = 0;
 const waiters: (() => void)[] = [];
 const acquire = async () => {
@@ -203,11 +205,17 @@ const prefetchUnit = async (
   onError: (msg: string) => void,
 ): Promise<boolean> => {
   const key = unitKey(book, u);
-  if (running.has(key)) return false;
-  running.add(key);
+  const unlock = await reserve([key]);
+  const h = historyKey(book, u.text, u.sentence);
   let start = Date.now();
   try {
-    if (await getRecord<PrefetchRecord>(PREFETCH, key)) return false;
+    if (
+      isRemoved(PREFETCH, key, 1) ||
+      isRemoved(HISTORY, h, 1) ||
+      (await getRecord(PREFETCH, key)) ||
+      (await getRecord(HISTORY, h))
+    )
+      return false;
     await acquire();
     try {
       if (pausedFor(translator)) return false;
@@ -232,8 +240,7 @@ const prefetchUnit = async (
         createdAt: Date.now(),
         ...(u.score !== undefined ? { score: u.score, reasons: u.reasons } : {}),
       };
-      await putRecord(PREFETCH, rec);
-      return true;
+      return await addChapterRecord(rec, h);
     } finally {
       release();
     }
@@ -241,7 +248,7 @@ const prefetchUnit = async (
     report(translator, '句子预读', start, e, onError);
     return false;
   } finally {
-    running.delete(key);
+    unlock();
   }
 };
 
@@ -305,7 +312,7 @@ export const isShortAnswer = (answer: string) =>
   !answer.includes('【整句翻译】');
 
 // 第 1 个照旧是「词 | 句」，第 2 个起带上第几个（原来存的还能找到）
-const vocabKey = (book: string, it: { text: string; sentence: string; nth?: number }) =>
+export const vocabKey = (book: string, it: { text: string; sentence: string; nth?: number }) =>
   prefetchKey(book, `${occKey(it.text, it.nth)} | ${it.sentence}`);
 
 /** 问一次，存下每个词的答案。已经有答案的、正在问的不再问。返回存了几个。 */
@@ -316,61 +323,91 @@ const prefetchVocabBatch = async (
   promptVersion: string,
   onError: (msg: string) => void,
 ): Promise<number> => {
-  const todo: (VocabItem & { key: string })[] = [];
-  for (const it of items) {
-    const key = vocabKey(book, it);
-    if (running.has(key) || todo.some((t) => t.key === key)) continue;
-    if (await getRecord<PrefetchRecord>(PREFETCH, key)) continue;
-    todo.push({ ...it, key });
-  }
-  if (!todo.length) return 0;
-  todo.forEach((t) => running.add(t.key));
-  let start = Date.now();
-  try {
+  if (getSettings().rollingFull) {
+    let added = 0;
+    const start = Date.now();
     await acquire();
     try {
-      if (pausedFor(translator)) return 0;
-      start = Date.now();
-      const rows = await requestVocab(translator, book, todo, AbortSignal.timeout(90_000));
-      let saved = 0;
-      for (const [i, t] of todo.entries()) {
-        const parts = rows.get(i + 1);
-        // 编号对上、词也对上才存（AI 偶尔漏一行或换了顺序，这个词下次再问）
-        if (!validRow(parts, t.text)) continue;
-        const rec: PrefetchRecord = {
-          key: t.key,
-          book,
-          text: t.text,
-          kind: 'word',
-          sentence: t.sentence,
-          para: t.para,
-          answer: vocabRowToAnswer(parts),
-          model: translator.model ?? '',
-          promptVersion,
-          createdAt: Date.now(),
-          short: true,
-          ...(t.nth > 1 ? { nth: t.nth } : {}),
-        };
-        await putRecord(PREFETCH, rec);
-        saved++;
+      const names = await knownNames(book);
+      for (let i = 0; i < items.length; i += batchLimit) {
+        const result = await saveBatch(translator, book, items.slice(i, i + batchLimit), names);
+        added += result.added;
+        if (result.missing) throw new LookupIssue('批量词卡部分不完整，已保留有效结果');
       }
-      if (saved < todo.length)
-        report(
-          translator,
-          '生词预读',
-          start,
-          new LookupIssue('编号、目标词或字段不完整，已跳过异常行'),
-          onError,
-        );
-      return saved;
+    } catch (e) {
+      report(translator, '生词预读', start, e, onError);
     } finally {
       release();
     }
-  } catch (e) {
-    report(translator, '生词预读', start, e, onError);
-    return 0;
+    return added;
+  }
+  const unlock = await reserve(items.map((it) => vocabKey(book, it)));
+  try {
+    const todo: (VocabItem & { key: string })[] = [];
+    for (const it of items) {
+      const key = vocabKey(book, it);
+      if (todo.some((t) => t.key === key)) continue;
+      const h = historyKey(book, occKey(it.text, it.nth), it.sentence);
+      if (
+        isRemoved(PREFETCH, key, 1) ||
+        isRemoved(HISTORY, h, 1) ||
+        (await getRecord(PREFETCH, key)) ||
+        (await getRecord(HISTORY, h))
+      )
+        continue;
+      todo.push({ ...it, key });
+    }
+    if (!todo.length) return 0;
+
+    let start = Date.now();
+    try {
+      await acquire();
+      try {
+        if (pausedFor(translator)) return 0;
+        start = Date.now();
+        const rows = await requestVocab(translator, book, todo, AbortSignal.timeout(90_000));
+        let saved = 0,
+          valid = 0;
+        for (const [i, t] of todo.entries()) {
+          const parts = rows.get(i + 1);
+          // 编号对上、词也对上才存（AI 偶尔漏一行或换了顺序，这个词下次再问）
+          if (!validRow(parts, t.text)) continue;
+          valid++;
+          const rec: PrefetchRecord = {
+            key: t.key,
+            book,
+            text: t.text,
+            kind: 'word',
+            sentence: t.sentence,
+            para: t.para,
+            answer: vocabRowToAnswer(parts),
+            model: translator.model ?? '',
+            promptVersion,
+            createdAt: Date.now(),
+            short: true,
+            ...(t.nth > 1 ? { nth: t.nth } : {}),
+          };
+          if (await addChapterRecord(rec, historyKey(book, occKey(t.text, t.nth), t.sentence)))
+            saved++;
+        }
+        if (valid < todo.length)
+          report(
+            translator,
+            '生词预读',
+            start,
+            new LookupIssue('编号、目标词或字段不完整，已跳过异常行'),
+            onError,
+          );
+        return saved;
+      } finally {
+        release();
+      }
+    } catch (e) {
+      report(translator, '生词预读', start, e, onError);
+      return 0;
+    }
   } finally {
-    todo.forEach((t) => running.delete(t.key));
+    unlock();
   }
 };
 
@@ -380,13 +417,14 @@ const prefetchVocabBatch = async (
  * 和「还没答案的」（按出现顺序），凑够 want 个就停。一个词在不同的句子里各算一个（意思要看句子）。
  * 第一块只看选中处往后的句子（选中的那一句也算，选中的词本身不算）。
  */
-const vocabAhead = async (
+export const vocabAhead = async (
   book: string,
   blocks: AheadBlock[],
   entries: VocabEntry[],
   /** 刚查的那一处（词、所在句、第几个）：只跳过这一处，同一个词在别处照样算（10-24 前会把后面同样写法的全跳过） */
   skip: { word: string; sentence: string; nth: number },
   want: number,
+  existing?: Set<string>,
 ): Promise<{ ready: number; missing: VocabItem[] }> => {
   const missing: VocabItem[] = [];
   let ready = 0;
@@ -412,6 +450,7 @@ const vocabAhead = async (
     !!skipS &&
     (n(s).includes(skipS) || skipS.includes(n(s)));
   for (const [i, x] of sents.entries()) {
+    if (existing && i % 24 === 23) await new Promise((resolve) => setTimeout(resolve, 0));
     if (!x.after) continue;
     // 同一句里同一个词出现几次就各算一个（各有各的意思，10-24）
     const candidates = findVocabAll(x.s, entries);
@@ -427,9 +466,11 @@ const vocabAhead = async (
       if (seen.has(k) || isSkip(f.surface, x.s, f.nth)) continue;
       seen.add(k);
       const it = { text: f.surface, sentence: x.s, nth: f.nth };
-      const has =
-        (await getRecord<PrefetchRecord>(PREFETCH, vocabKey(book, it))) ||
-        (await getRecord(HISTORY, historyKey(book, occKey(f.surface, f.nth), x.s)));
+      const has = existing
+        ? existing.has(vocabKey(book, it)) ||
+          existing.has(historyKey(book, occKey(f.surface, f.nth), x.s))
+        : (await getRecord<PrefetchRecord>(PREFETCH, vocabKey(book, it))) ||
+          (await getRecord(HISTORY, historyKey(book, occKey(f.surface, f.nth), x.s)));
       if (has) ready++;
       else
         missing.push({

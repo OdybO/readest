@@ -54,7 +54,7 @@ import {
 } from './prefetch';
 
 import { layoutDockedAnswer } from './topDictionary';
-import { showChoices, viewingMarkedItem } from './phraseLayer';
+import { relatedCard, showChoices, viewingMarkedItem } from './phraseLayer';
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_CACHE = 200;
@@ -124,6 +124,18 @@ export const odyboContextProvider: DictionaryProvider = {
     const rec = await findHistory(key);
     if (ctx.signal.aborted) return { ok: false, reason: 'error', message: 'aborted' };
     const hit = rec ?? cache.get(key);
+    const related = relatedCard(word, book, sentence);
+    if (!hit && related) {
+      renderAnswer(ctx.container, related.answer, {
+        word,
+        sentence,
+        done: true,
+        dark: ctx.isDarkMode,
+        note: '来自单词「' + related.source + '」的查词记录',
+      });
+      showChoices(ctx.container, word);
+      return { ok: true, headword: word, sourceLabel: '本机记录' };
+    }
     let previous = hit;
     let saving: Promise<unknown> = Promise.resolve(); // 正在存的这次记录：删除要等它存完再删
     // 「删除」：误点查出来的留着没用（开发者 10-23）。要点两次。删掉这次的记录（这一次如果用的是预读的答案，
@@ -171,6 +183,7 @@ export const odyboContextProvider: DictionaryProvider = {
     // 点透镜又查一次：原来已经算自己查的（或点过「加入生词本」）就保持，不降回透镜
     // 浏览双标卡片时只读旧记录，切换卡片也不刷新计数和时间。
     const preview =
+      mine?.fromMark ||
       viewingMarkedItem(word) ||
       !!(
         rec && (await getRecord(PREFETCH, prefetchKey(book, `${occKey(word, nth)} | ${sentence}`)))

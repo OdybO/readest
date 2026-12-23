@@ -49,6 +49,7 @@ export interface PrefetchRecord {
   createdAt: number;
   /** 生词预读用短提示词问的（只有音标、这里的意思、原形、构词，10-23 起）；卡片上给「完整解释」按钮 */
   short?: boolean;
+  properName?: boolean;
   /** 生词是所在句里的第几个（10-24）；没有 = 第 1 个 */
   nth?: number;
   /** 句子预读时规则打的难度分和理由（sentenceDifficulty.ts，10-24 起），以后拿来对照你点开了哪些 */
@@ -257,3 +258,30 @@ export const fingerprint = (s: string) => {
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return (h >>> 0).toString(16);
 };
+
+/** A lookup or sync that finishes during chapter preparation wins. */
+export async function addChapterRecord(rec: PrefetchRecord, hkey: string) {
+  const db = await openDb();
+  const added = await new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction([HISTORY, PREFETCH], 'readwrite');
+    const history = tx.objectStore(HISTORY).getKey(hkey);
+    const dest = tx.objectStore(PREFETCH);
+    const hit = dest.getKey(rec.key);
+    let inserted = false;
+    hit.onsuccess = () => {
+      if (
+        history.result !== undefined ||
+        hit.result !== undefined ||
+        isRemoved(HISTORY, hkey, 1) ||
+        isRemoved(PREFETCH, rec.key, 1)
+      )
+        return;
+      dest.add(rec);
+      inserted = true;
+    };
+    tx.oncomplete = () => resolve(inserted);
+    tx.onabort = () => reject(tx.error);
+  });
+  if (added) notifyChange({ kind: 'prefetch', at: rec.createdAt });
+  return added;
+}

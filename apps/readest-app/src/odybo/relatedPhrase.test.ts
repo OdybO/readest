@@ -1,0 +1,47 @@
+import { describe, it, expect } from 'vitest';
+import { phraseSlots, relatedPhrase } from './relatedPhrase';
+describe('旧查词短语', () => {
+  it.each([
+    ['get caught in', 'got caught in', 'caught'],
+    ['get caught in', 'getting caught in', 'caught'],
+    ['account of', 'accounts of', 'accounts'],
+    ['assign a role to', 'assign a larger role to', 'assign'],
+    ['identify … as', 'identifies depression as', 'identifies'],
+    ['put sb. down', 'putting ourselves down', 'putting'],
+  ])('%s → %s', (lemma, s, word) => {
+    expect(
+      relatedPhrase('【词组短语】\nbased on —— 基于\n' + lemma + ' —— 释义', s, s.indexOf(word))
+        ?.text,
+    ).toBe(s);
+  });
+  it('只取选中位置，排除无关解释', () => {
+    const s = 'caught it based on advice and got caught in traffic';
+    const a = '【词组短语】based on —— 基于\nget caught in —— 陷入\n【原形】get caught in';
+    expect(relatedPhrase(a, s, 0)).toBeUndefined();
+    const span = relatedPhrase(a, s, s.lastIndexOf('caught'));
+    expect(span?.start).toBe(s.indexOf('got'));
+    expect(span?.answer).not.toContain('基于');
+  });
+  it('不跨标点，不以插入词为锚点', () => {
+    const a = '【原形】put … down【这里的意思】贬低';
+    expect(relatedPhrase(a, 'put it, down', 0)).toBeUndefined();
+    expect(relatedPhrase(a, 'put ourselves down', 4)).toBeUndefined();
+    expect(relatedPhrase(a, 'put ourselves down', 0)?.text).toBe('put ourselves down');
+  });
+});
+
+it.each([
+  ['identify … as', 'identifies depression as', 'depression'],
+  ['put sb. down', 'putting ourselves down', 'ourselves'],
+  ['putting ourselves down', 'putting ourselves down', 'ourselves'],
+  ['classify sth. as', 'classifies   fatigue as', 'fatigue'],
+  ['assign a role to', 'assign a larger role to', 'larger'],
+  ['get caught in', 'get caught in', ''],
+  ['account of', 'accounts of', ''],
+])('固定与可替换部分分色 %s', (lemma, text, slot) => {
+  expect(
+    phraseSlots('【原形】' + lemma, text)
+      .map((x) => text.slice(x.start, x.end))
+      .join(''),
+  ).toBe(slot);
+});

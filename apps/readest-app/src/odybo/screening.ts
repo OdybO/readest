@@ -41,7 +41,7 @@ function index(d: Snapshot) {
     max = Math.max(max, parts.length);
   }
   if (!count) throw Error('筛选词库为空');
-  return { forms, words, phrases, max, count };
+  return { forms, words, phrases, max, count, decisions: new Map(Object.entries(d.phrases)) };
 }
 type Index = ReturnType<typeof index>;
 let cached: Index | undefined;

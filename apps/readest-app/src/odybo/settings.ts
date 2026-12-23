@@ -23,6 +23,8 @@ export interface OdyboSettings {
   vocabRefillAt: number;
   /** 生词预读开关：关掉就不预读生词，书里也不标生词 */
   vocabPrefetch: boolean;
+  showVocabMarks: boolean;
+  rollingFull: boolean;
   /** 生词标法：gloss = 字上面显示这一句里的解释，dot = 只标一个带颜色的点 */
   vocabMarkStyle: 'gloss' | 'dot';
   /** 词组（蓝色标注）下面加一条蓝色虚线，标出词组从哪到哪（可能和 Readest 自己的标注下划线重叠，所以可以关） */
@@ -51,6 +53,8 @@ export const DEFAULT_SETTINGS: OdyboSettings = {
   vocabPerRun: 5,
   vocabRefillAt: 2,
   vocabPrefetch: true,
+  showVocabMarks: true,
+  rollingFull: true,
   vocabMarkStyle: 'gloss',
   phraseUnderline: true,
   markOffset: 0,
@@ -92,6 +96,8 @@ export const getSettings = (): OdyboSettings => {
           ? Number(saved.vocabRefillAt)
           : DEFAULT_SETTINGS.vocabRefillAt,
       vocabPrefetch: saved.vocabPrefetch !== false,
+      showVocabMarks: saved.showVocabMarks !== false,
+      rollingFull: saved.rollingFull !== false,
       vocabMarkStyle: saved.vocabMarkStyle === 'dot' ? 'dot' : 'gloss',
       phraseUnderline: saved.phraseUnderline !== false,
       markOffset: Number.isFinite(Number(saved.markOffset)) ? Number(saved.markOffset) : 0,

@@ -1,3 +1,4 @@
+import { foreground, backgroundLookup } from './lookupPriority';
 import type { CustomTranslator } from '@/types/translation';
 import {
   loadSDK,
@@ -114,21 +115,23 @@ export async function streamLookup(
   signal: AbortSignal,
   onText: (value: string) => void,
 ) {
-  const [{ streamText }] = await loadSDK();
-  const model = await createChatModel(config);
-  signal.throwIfAborted();
-  const result = streamText({
-    model,
-    system,
-    prompt,
-    temperature: config.temperature ?? 0.2,
-    maxRetries: 1,
-    abortSignal: signal,
-    onError: () => {
-      /* fullStream handles errors without logging request data */
-    },
+  return foreground(async () => {
+    const [{ streamText }] = await loadSDK();
+    const model = await createChatModel(config);
+    signal.throwIfAborted();
+    const result = streamText({
+      model,
+      system,
+      prompt,
+      temperature: config.temperature ?? 0.2,
+      maxRetries: 1,
+      abortSignal: signal,
+      onError: () => {
+        /* fullStream handles errors without logging request data */
+      },
+    });
+    return readLookup(result.fullStream, signal, onText);
   });
-  return readLookup(result.fullStream, signal, onText);
 }
 
 export async function batchLookup(
@@ -138,14 +141,16 @@ export async function batchLookup(
   signal: AbortSignal,
 ) {
   const [{ generateText }] = await loadSDK();
-  const result = await generateText({
-    model: await createChatModel(config),
-    system,
-    prompt,
-    temperature: config.temperature ?? 0.2,
-    maxRetries: 1,
-    abortSignal: signal,
-  });
+  const result = await backgroundLookup(signal, async () =>
+    generateText({
+      model: await createChatModel(config),
+      system,
+      prompt,
+      temperature: config.temperature ?? 0.2,
+      maxRetries: 1,
+      abortSignal: signal,
+    }),
+  );
   signal.throwIfAborted();
   const answer = stripReasoning(result.text);
   if (!answer || answer.startsWith('<think>')) throw new LookupIssue('预读未返回正文');

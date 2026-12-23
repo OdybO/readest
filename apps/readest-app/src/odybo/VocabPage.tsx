@@ -4,6 +4,7 @@
 // 第四栏「已忽略」：忽略过的词，可以恢复。
 // 三栏里可以切换排序（开发者 10-23）：次数（多的在前，一样多按最近）/ 最新（最近查的在前）；选了记在本机 localStorage。
 import React, { useEffect, useMemo, useState } from 'react';
+import { ScreeningSummary } from './ScreeningSummary';
 import { MdChevronLeft } from 'react-icons/md';
 import {
   VOCAB_TABS,
@@ -141,6 +142,8 @@ const VocabPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         <MdChevronLeft className='h-5 w-5' />
         生词本
       </button>
+      <ScreeningSummary />
+      <h3 className='text-sm font-semibold'>查词记录</h3>
       <div role='tablist' className='tabs tabs-boxed w-fit'>
         {VOCAB_TABS.map((t) => (
           <button

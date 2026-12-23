@@ -8,12 +8,17 @@
 import {
   HISTORY,
   PREFETCH,
+  historyKey,
+  prefetchKey,
+  exportRemoved,
   listByBook,
   normalizeForKey,
   type HistoryRecord,
   type PrefetchRecord,
 } from './history';
 import { clearPhrases, drawPhrases } from './phraseLayer';
+import { relatedPhrase, type RelatedCard } from './relatedPhrase';
+import { occKey, occurrences } from './prompt';
 import { getSettings } from './settings';
 import { isDeletedBefore, isIgnored, isVocab, lemmaOf } from './vocab';
 
@@ -246,7 +251,7 @@ export const markVocabInDoc = async (doc: Document, book: string) => {
 const markWords = async (doc: Document, book: string) => {
   try {
     const st = getSettings();
-    if (!st.vocabPrefetch) return clearOurs(doc); // 生词预读关着：不标
+    if (!st.showVocabMarks) return clearOurs(doc);
     const pre = (await listByBook<PrefetchRecord>(PREFETCH, book)).filter((r) => r.kind === 'word');
     const own = (await listByBook<HistoryRecord>(HISTORY, book))
       .filter((r) => r.sentence && isVocab(r.answer, r.word))
@@ -274,7 +279,13 @@ const markWords = async (doc: Document, book: string) => {
     // 和已有的比——一样的不动，只是字不同的原地改字，不该有的拆掉，新的才包上
     let model = textModel(doc);
     const lower = model.text.toLowerCase();
-    const targets: { start: number; end: number; rec: { answer: string; text: string } }[] = [];
+    const targets: {
+      start: number;
+      end: number;
+      rec: { answer: string; text: string; related?: RelatedCard };
+    }[] = [];
+    const derived: typeof targets = [];
+    const tombstones = exportRemoved();
     const bySentence = new Map<string, RegExpExecArray | null>();
     for (const rec of recs) {
       const words = rec.sentence.split(/\s+/).filter(Boolean).map(escRe);
@@ -298,6 +309,31 @@ const markWords = async (doc: Document, book: string) => {
       if (!wm) continue;
       const start = sm.index + wm.index;
       targets.push({ start, end: start + wm[0].length, rec });
+      if (!st.phraseUnderline || /\s/.test(rec.text) || !existing.has(identity(rec))) continue;
+      const span = relatedPhrase(rec.answer, sm[0], wm.index);
+      if (
+        !span ||
+        [span.label, span.text.toLowerCase()].some(
+          (l) => isIgnored(l) || isDeletedBefore(l, rec.at),
+        )
+      )
+        continue;
+      const nth = 1 + occurrences(sm[0], span.text).filter((o) => o.at < span.start).length;
+      const key = occKey(span.text, nth);
+      if (
+        (tombstones[HISTORY + '|' + historyKey(book, key, rec.sentence)] ?? 0) >= rec.at ||
+        (tombstones[PREFETCH + '|' + prefetchKey(book, key + ' | ' + rec.sentence)] ?? 0) >= rec.at
+      )
+        continue;
+      derived.push({
+        start: sm.index + span.start,
+        end: sm.index + span.end,
+        rec: {
+          text: span.text,
+          answer: span.answer,
+          related: { source: rec.text, book, sentence: rec.sentence, answer: span.answer },
+        },
+      });
     }
     const gloss = st.vocabMarkStyle === 'gloss';
     const labelOf = (answer: string) => (gloss ? meaningOf(answer) || '●' : '●');
@@ -318,10 +354,19 @@ const markWords = async (doc: Document, book: string) => {
       !!doc.defaultView.Highlight &&
       !!doc.defaultView.CSS.highlights;
     const phrases = separate ? targets.filter(isPhrase) : [];
+    if (separate) {
+      // 独立查过的短语始终优先。同一范围只画一次。
+      const ranges = new Set(phrases.map((t) => t.start + '|' + t.end));
+      for (const t of derived) {
+        const key = t.start + '|' + t.end;
+        if (!ranges.has(key)) phrases.push(t);
+        ranges.add(key);
+      }
+    }
     const words: typeof targets = [];
     const finish = () => {
       if (!gloss) fitVocabDots(doc, st.markOffset, st.phraseUnderline);
-      if (phrases.length) drawPhrases(doc, phrases, words, textModel(doc).locate);
+      if (phrases.length) drawPhrases(doc, phrases, words, textModel(doc).locate, model.text);
       else clearPhrases(doc);
     };
     const want = new Map<string, (typeof targets)[number]>();

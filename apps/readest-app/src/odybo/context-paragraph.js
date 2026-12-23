@@ -555,14 +555,17 @@ export const blocksAfter = (range, maxBlocks = 400) => {
   const pre = doc.createRange();
   pre.selectNodeContents(leaves[ei]);
   pre.setEnd(range.endContainer, range.endOffset);
-  const out = [
-    {
-      text: squash(textOf(leaves[ei])).trim(),
-      from: squash(textOf(pre.cloneContents())).trimStart().length,
-    },
-  ];
+  const heading = 'h1,h2,h3,h4,h5,h6';
+  const out = leaves[ei].closest(heading)
+    ? [{ text: '', from: 0 }]
+    : [
+        {
+          text: squash(textOf(leaves[ei])).trim(),
+          from: squash(textOf(pre.cloneContents())).trimStart().length,
+        },
+      ];
   for (let i = ei + 1; i < leaves.length && out.length < maxBlocks; i++) {
-    if (leaves[i].getClientRects().length > 0)
+    if (!leaves[i].closest(heading) && leaves[i].getClientRects().length > 0)
       out.push({ text: squash(textOf(leaves[i])).trim(), from: 0 });
   }
   return out;
@@ -577,3 +580,34 @@ export const buildContextInfo = (range, { maxChars = 2000 } = {}) => {
 };
 
 export const buildContextText = (range, opts) => buildContextInfo(range, opts).text;
+
+// Current EPUB section, including off-screen text. Omit headings and annotation text.
+export const chapterText = (doc, range, cursor) => {
+  const text = [];
+  let before = 0,
+    offset = 0;
+  if (!doc?.body || doc.querySelector('.textLayer')) return { text, before, offset };
+  for (const el of doc.body.querySelectorAll(BLOCK_SELECTOR)) {
+    if (
+      el.querySelector(BLOCK_SELECTOR) ||
+      el.closest('h1,h2,h3,h4,h5,h6,nav,aside,[hidden],[aria-hidden="true"]') ||
+      !range.intersectsNode(el) ||
+      (doc.defaultView && !el.getClientRects().length)
+    )
+      continue;
+    const r = doc.createRange();
+    r.selectNodeContents(el);
+    if (el.contains(range.startContainer)) r.setStart(range.startContainer, range.startOffset);
+    if (el.contains(range.endContainer)) r.setEnd(range.endContainer, range.endOffset);
+    const line = textOf(r.cloneContents()).replace(/\s+/g, ' ').trim();
+    if (!line) continue;
+    if (cursor && cursor.comparePoint(r.endContainer, r.endOffset) <= 0) before++;
+    if (cursor && r.isPointInRange(cursor.startContainer, cursor.startOffset)) {
+      const prefix = r.cloneRange();
+      prefix.setEnd(cursor.startContainer, cursor.startOffset);
+      offset = textOf(prefix.cloneContents()).replace(/\s+/g, ' ').trimStart().length;
+    }
+    text.push(line);
+  }
+  return { text, before, offset };
+};

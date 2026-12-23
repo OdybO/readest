@@ -12,6 +12,7 @@ const snapshot = JSON.stringify({
 afterEach(() => {
   localStorage.removeItem('odybo.screening.v1');
   localStorage.removeItem('odybo.topColumns');
+  localStorage.removeItem('odybo.settings');
 });
 describe('personal screening', () => {
   it('keeps separate word and phrase targets in reading order', () => {
@@ -62,6 +63,10 @@ vi.mock('./history', async (original) => ({
   listAll: async () => [],
   getRecord: async () => undefined,
   putRecord: api.put,
+  addChapterRecord: async (rec: unknown) => {
+    api.put('prefetch', rec);
+    return true;
+  },
 }));
 vi.mock('./lookupAI', async (original) => ({
   ...(await original<typeof import('./lookupAI')>()),
@@ -77,6 +82,7 @@ it('merges once without history and requests a fresh reading-order window per bo
   expect(api.get).toHaveBeenCalledTimes(1);
   expect(screening()?.count).toBe(6);
   expect(api.put).not.toHaveBeenCalled();
+  localStorage.setItem('odybo.settings', JSON.stringify({ rollingFull: false }));
   const context = 'Start. Accounts of labeling. Another account of labeling.';
   api.ask.mockResolvedValue(
     ['Accounts of', 'Accounts', 'labeling', 'account of', 'account']
