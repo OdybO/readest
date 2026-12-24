@@ -1,5 +1,11 @@
-// 旧答案里的短语只用于显示，不写回历史。
-export type RelatedCard = { source: string; book: string; sentence: string; answer: string };
+// 旧答案或预读答案里的短语只用于显示，不写回历史。
+export type RelatedCard = {
+  source: string;
+  book: string;
+  sentence: string;
+  answer: string;
+  prefetched?: boolean;
+};
 const forms: Record<string, string[]> = {
   get: ['gets', 'got', 'gotten', 'getting'],
   catch: ['caught', 'catches', 'catching'],
@@ -7,6 +13,8 @@ const forms: Record<string, string[]> = {
   be: ['is', 'was', 'were', 'are', 'am', 'been', 'being'],
 };
 function matches(base: string, token: string) {
+  base = base.replace(/’/g, "'");
+  token = token.replace(/’/g, "'");
   if (base === token) return true;
   if (Object.hasOwn(forms, base)) return forms[base]!.includes(token);
   if (base.length < 3 || /^(the|and|for|with|from|into|down|out|off|about)$/.test(base))
@@ -90,9 +98,14 @@ function phraseLabels(answer: string) {
   for (const row of field('词组短语').split(/[\n；;]/)) {
     const [key, ...rest] = row
       .trim()
-      .split(/\s*(?:—+|–+|--+|[:：]|\s+-\s+|\s+(?=[\u4e00-\u9fff]))\s*/);
+      .split(/\s*(?:—+|–+|--+|[:：]|\s+-\s+|\s+(?=[\u4e00-\u9fff])|(?=[（(][\u4e00-\u9fff]))\s*/);
     const label = clean(key || '');
-    if (label) labels.set(label, rest.join(' ').trim());
+    const gloss = rest
+      .join(' ')
+      .trim()
+      .replace(/^[（(](.+)[）)]$/, '$1')
+      .trim();
+    if (label) labels.set(label, gloss);
   }
   return { labels, field, lemma };
 }

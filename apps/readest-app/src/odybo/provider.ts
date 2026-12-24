@@ -132,7 +132,8 @@ export const odyboContextProvider: DictionaryProvider = {
         sentence,
         done: true,
         dark: ctx.isDarkMode,
-        note: '来自单词「' + related.source + '」的查词记录',
+        note:
+          '来自单词「' + related.source + '」的' + (related.prefetched ? '预读记录' : '查词记录'),
       });
       showChoices(ctx.container, word);
       return { ok: true, headword: word, sourceLabel: '本机记录' };
@@ -552,6 +553,7 @@ export const odyboContextProvider: DictionaryProvider = {
         resumeLearning(lemmaOf({ word, answer: pre.answer }));
       previous = pre;
       cache.set(key, pre);
+      remarkOpenDocs(book);
 
       showSaved(pre, pre.note);
       kickPrefetch(); // 预读的答案记进「自己查过的」之后再往后预读

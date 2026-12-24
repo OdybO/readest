@@ -28,6 +28,30 @@ describe('旧查词短语', () => {
     expect(relatedPhrase(a, 'put ourselves down', 4)).toBeUndefined();
     expect(relatedPhrase(a, 'put ourselves down', 0)?.text).toBe('put ourselves down');
   });
+  it('兼容预读短语格式：空格释义、中文括号释义、弯直撇号', () => {
+    const s1 = 'we can learn to handle it much better—to “unhook” from it, rise above it';
+    expect(relatedPhrase('【词组短语】rise above 超越，克服', s1, s1.indexOf('rise'))?.text).toBe(
+      'rise above',
+    );
+    const s2 = 'skills to rapidly take the impact out of painful thoughts';
+    expect(
+      relatedPhrase('【词组短语】take the impact out of 消除……的冲击', s2, s2.indexOf('impact'))
+        ?.text,
+    ).toBe('take the impact out of');
+    const s3 = 'You’ll learn how to drain away their power';
+    expect(
+      relatedPhrase('【词组短语】drain away their power 削弱它们的力量', s3, s3.indexOf('power'))
+        ?.text,
+    ).toBe('drain away their power');
+    const s4 = 'It is an ancient Greek idea.';
+    const r4 = relatedPhrase('【词组短语】ancient Greek（古希腊的）', s4, s4.indexOf('ancient'));
+    expect(r4?.text).toBe('ancient Greek');
+    expect(r4?.answer).toContain('【这里的意思】古希腊的');
+    const s5 = 'There’s no escaping this fact.';
+    expect(
+      relatedPhrase("【词组短语】There's no escaping 无法逃避", s5, s5.indexOf('escaping'))?.text,
+    ).toBe('There’s no escaping');
+  });
 });
 
 it.each([

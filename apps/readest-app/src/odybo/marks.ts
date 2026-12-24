@@ -309,7 +309,7 @@ const markWords = async (doc: Document, book: string) => {
       if (!wm) continue;
       const start = sm.index + wm.index;
       targets.push({ start, end: start + wm[0].length, rec });
-      if (!st.phraseUnderline || /\s/.test(rec.text) || !existing.has(identity(rec))) continue;
+      if (!st.phraseUnderline || /\s/.test(rec.text)) continue;
       const span = relatedPhrase(rec.answer, sm[0], wm.index);
       if (
         !span ||
@@ -331,7 +331,13 @@ const markWords = async (doc: Document, book: string) => {
         rec: {
           text: span.text,
           answer: span.answer,
-          related: { source: rec.text, book, sentence: rec.sentence, answer: span.answer },
+          related: {
+            source: rec.text,
+            book,
+            sentence: rec.sentence,
+            answer: span.answer,
+            prefetched: !existing.has(identity(rec)),
+          },
         },
       });
     }
