@@ -52,6 +52,25 @@ describe('旧查词短语', () => {
       relatedPhrase("【词组短语】There's no escaping 无法逃避", s5, s5.indexOf('escaping'))?.text,
     ).toBe('There’s no escaping');
   });
+  it('剥离尾部占位符并支持常见不规则动词变体', () => {
+    const s1 = 'we get dragged back into the past and lose touch with the present.';
+    expect(
+      relatedPhrase('【词组短语】lose touch with sb./sth. —— 与……失去联系', s1, s1.indexOf('touch'))
+        ?.text,
+    ).toBe('lose touch with');
+    const s2 = 'We lost touch with the old team years ago.';
+    expect(
+      relatedPhrase('【词组短语】lose touch with … —— 与……失去联系', s2, s2.indexOf('lost'))?.text,
+    ).toBe('lost touch with');
+    const s3 = 'This gave rise to a deep sense of vitality.';
+    expect(relatedPhrase('【词组短语】give rise to sth. 引起', s3, s3.indexOf('rise'))?.text).toBe(
+      'gave rise to',
+    );
+    const s4 = 'It took it out of the box.';
+    expect(
+      relatedPhrase('【词组短语】take ... out of ... 取出', s4, s4.indexOf('took'))?.text,
+    ).toBe('took it out of');
+  });
 });
 
 it.each([

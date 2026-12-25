@@ -126,18 +126,6 @@ export const odyboContextProvider: DictionaryProvider = {
     if (ctx.signal.aborted) return { ok: false, reason: 'error', message: 'aborted' };
     const hit = rec ?? cache.get(key);
     const related = relatedCard(word, book, sentence);
-    if (!hit && related) {
-      renderAnswer(ctx.container, related.answer, {
-        word,
-        sentence,
-        done: true,
-        dark: ctx.isDarkMode,
-        note:
-          '来自单词「' + related.source + '」的' + (related.prefetched ? '预读记录' : '查词记录'),
-      });
-      showChoices(ctx.container, word);
-      return { ok: true, headword: word, sourceLabel: '本机记录' };
-    }
     let previous = hit;
     let saving: Promise<unknown> = Promise.resolve(); // 正在存的这次记录：删除要等它存完再删
     // 「删除」：误点查出来的留着没用（开发者 10-23）。要点两次。删掉这次的记录（这一次如果用的是预读的答案，
@@ -531,6 +519,16 @@ export const odyboContextProvider: DictionaryProvider = {
       showSaved(hit, '本机记录');
       kickPrefetch();
       return { ok: true, headword: word, sourceLabel: translator.name };
+    }
+    if (related) {
+      render(
+        ctx.container,
+        related.answer,
+        true,
+        '来自单词「' + related.source + '」的' + (related.prefetched ? '预读记录' : '查词记录'),
+      );
+      footer(related.answer);
+      return { ok: true, headword: word, sourceLabel: '本机记录' };
     }
     // 选中的是预读过的一截或一句（至少 3 个词），或者按生词预读过的「这个词在这一句里」
     const pre =

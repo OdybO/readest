@@ -11,6 +11,17 @@ const forms: Record<string, string[]> = {
   catch: ['caught', 'catches', 'catching'],
   put: ['puts', 'putting'],
   be: ['is', 'was', 'were', 'are', 'am', 'been', 'being'],
+  lose: ['loses', 'lost', 'losing'],
+  take: ['takes', 'took', 'taken', 'taking'],
+  give: ['gives', 'gave', 'given', 'giving'],
+  rise: ['rises', 'rose', 'risen', 'rising'],
+  hold: ['holds', 'held', 'holding'],
+  bring: ['brings', 'brought', 'bringing'],
+  keep: ['keeps', 'kept', 'keeping'],
+  make: ['makes', 'made', 'making'],
+  come: ['comes', 'came', 'coming'],
+  go: ['goes', 'went', 'gone', 'going'],
+  have: ['has', 'had', 'having'],
 };
 function matches(base: string, token: string) {
   base = base.replace(/’/g, "'");
@@ -91,6 +102,11 @@ function phraseLabels(answer: string) {
       .replace(/(?:\.{3,}|…+)/g, ' … ')
       .trim()
       .replace(/\s+/g, ' ')
+      .replace(
+        /(?:\s+(?:…|sb|sth|someone|something)(?:\s*[/／]\s*(?:…|sb|sth|someone|something))*)+$/i,
+        '',
+      )
+      .trim()
       .toLowerCase();
   const lemma = clean(field('原形'));
   const labels = new Map<string, string>();
