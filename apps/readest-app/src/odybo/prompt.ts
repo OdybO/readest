@@ -82,10 +82,10 @@ export const MARK_NOTE = '（段落里用 ⟦ ⟧ 括起来的就是选中的那
 export const VOCAB_MARK_NOTE = '（所在句子里用 ⟦ ⟧ 括起来的就是要解释的那一处）';
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** 整词匹配（前后不能紧挨字母数字），不分大小写，中间空白随意 */
+/** 整词匹配（前后不能紧挨字母数字），不分大小写，中间空白随意，弯直撇号等价 */
 const occRe = (w: string) =>
   new RegExp(
-    `(?<![A-Za-z0-9'’-])${escRe(w.trim()).replace(/\s+/g, '\\s+')}(?![A-Za-z0-9'’-])`,
+    `(?<![A-Za-z0-9'’-])${escRe(w.trim()).replace(/['’]/g, "['’]").replace(/\s+/g, '\\s+')}(?![A-Za-z0-9'’-])`,
     'gi',
   );
 

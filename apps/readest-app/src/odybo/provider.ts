@@ -163,8 +163,15 @@ export const odyboContextProvider: DictionaryProvider = {
           prefetchKey(book, `${occKey(word, nth)} | ${sentence}`),
         ])
           if (await getRecord(PREFETCH, pk)) await deleteRecord(PREFETCH, pk);
-        remarkOpenDocs(book);
+        // 先清选区并关闭临时浮窗再重标，避免顶部停靠模式残留选区导致 busy(doc) 推迟刷新
+        const openDocs = (window as unknown as Record<string, Map<Document, string>>)[
+          '__odyboDocs'
+        ];
+        if (openDocs)
+          for (const [d, b] of openDocs)
+            if (b === book) d.defaultView?.getSelection()?.removeAllRanges();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        remarkOpenDocs(book);
       });
       return btn;
     };

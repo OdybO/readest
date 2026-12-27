@@ -701,7 +701,7 @@ export const findPrefetched = async (book: string, selection: string) => {
 
 const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** 一个词（或短语）允许常见变形：play → plays / played / playing；短语每个词都允许（照小工具的 word_re） */
+/** 一个词（或短语）允许常见变形：play → plays / played / playing；短语每个词都允许（照小工具的 word_re），弯直撇号等价 */
 const formRe = (phrase: string) =>
   new RegExp(
     `\\b${phrase
@@ -710,7 +710,8 @@ const formRe = (phrase: string) =>
       .filter(Boolean)
       .map((w) => {
         const base = w.endsWith('e') && w.length > 3 ? w.slice(0, -1) : w;
-        return `(?:${escRe(w)}|${escRe(base)}(?:s|es|ed|d|ing))`;
+        const eq = (s: string) => escRe(s).replace(/['’]/g, "['’]");
+        return `(?:${eq(w)}|${eq(base)}(?:s|es|ed|d|ing))`;
       })
       .join('\\s+')}\\b`,
     'i',

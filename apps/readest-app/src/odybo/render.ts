@@ -298,8 +298,8 @@ export const pickSentence = (block: string, word: string, hint = -1) => {
   if (at < 0) return '';
   // 句子边界：段落分隔、或句末标点后跟空格再跟大写/引号/括号
   const ends: number[] = [0];
-  // 句末标点后面可能紧跟脚注编号（intelligence.”1 The game）
-  const re = /\n{2,}|(?<=[.!?。”"]\d{0,3})\s+(?=[A-Z“"(])/g;
+  // 句末标点后面可能紧跟引号或脚注编号（intelligence.”1 The game）；单独的右引号不算句末
+  const re = /\n{2,}|(?<=[.!?。]["”’)]?\d{0,3})\s+(?=[A-Z"“‘(])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(raw))) ends.push(m.index, m.index + m[0].length);
   ends.push(raw.length);

@@ -279,6 +279,7 @@ const markWords = async (doc: Document, book: string) => {
     // 和已有的比——一样的不动，只是字不同的原地改字，不该有的拆掉，新的才包上
     let model = textModel(doc);
     const lower = model.text.toLowerCase();
+    const flat = lower.replace(/\s+/g, ' ');
     const targets: {
       start: number;
       end: number;
@@ -286,17 +287,27 @@ const markWords = async (doc: Document, book: string) => {
     }[] = [];
     const derived: typeof targets = [];
     const tombstones = exportRemoved();
+    const now = Date.now();
     const bySentence = new Map<string, RegExpExecArray | null>();
     for (const rec of recs) {
-      const words = rec.sentence.split(/\s+/).filter(Boolean).map(escRe);
-      if (!words.length) continue;
-      if (!bySentence.has(rec.sentence))
-        bySentence.set(rec.sentence, new RegExp(words.join('\\s+'), 'i').exec(model.text));
-      const sm = bySentence.get(rec.sentence);
+      let sm = bySentence.get(rec.sentence);
+      if (sm === undefined) {
+        const norm = rec.sentence.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (!norm || !flat.includes(norm)) {
+          sm = null;
+        } else {
+          const words = rec.sentence.split(/\s+/).filter(Boolean).map(escRe);
+          sm = words.length ? new RegExp(words.join('\\s+'), 'i').exec(model.text) : null;
+        }
+        bySentence.set(rec.sentence, sm);
+      }
       if (!sm) continue;
       const inSentence = lower.slice(sm.index, sm.index + sm[0].length);
       // 同一句里同一个词有几处时，标记录里的第几个（10-24；没有 nth 就是第 1 个）
-      const wre = new RegExp(`\\b${escRe(rec.text.toLowerCase()).replace(/\s+/g, '\\s+')}\\b`, 'g');
+      const wre = new RegExp(
+        `\\b${escRe(rec.text.toLowerCase()).replace(/['’]/g, "['’]").replace(/\s+/g, '\\s+')}\\b`,
+        'g',
+      );
       let wm: RegExpExecArray | null = null;
       for (let k = 0; k < (rec.nth ?? 1); k++) {
         const m = wre.exec(inSentence);
@@ -313,16 +324,16 @@ const markWords = async (doc: Document, book: string) => {
       const span = relatedPhrase(rec.answer, sm[0], wm.index);
       if (
         !span ||
-        [span.label, span.text.toLowerCase()].some(
-          (l) => isIgnored(l) || isDeletedBefore(l, rec.at),
-        )
+        [span.label, span.text.toLowerCase()].some((l) => isIgnored(l) || isDeletedBefore(l, now))
       )
         continue;
       const nth = 1 + occurrences(sm[0], span.text).filter((o) => o.at < span.start).length;
       const key = occKey(span.text, nth);
+      // 派生短语只要在这一句被用户删除过，就不再因原单词点开/刷新 rec.at 而复活；
+      // 若用户后续手动重查该短语，会作为独立记录进入 targets，不受此限制。
       if (
-        (tombstones[HISTORY + '|' + historyKey(book, key, rec.sentence)] ?? 0) >= rec.at ||
-        (tombstones[PREFETCH + '|' + prefetchKey(book, key + ' | ' + rec.sentence)] ?? 0) >= rec.at
+        (tombstones[HISTORY + '|' + historyKey(book, key, rec.sentence)] ?? 0) > 0 ||
+        (tombstones[PREFETCH + '|' + prefetchKey(book, key + ' | ' + rec.sentence)] ?? 0) > 0
       )
         continue;
       derived.push({
@@ -484,7 +495,10 @@ const markSentenceDots = async (doc: Document, book: string) => {
     if (!doc.defaultView) return;
     if (busy(doc)) return markLater(doc, book);
     const model = textModel(doc);
+    const flat = model.text.toLowerCase().replace(/\s+/g, ' ');
     const find = (s: string, from = 0) => {
+      const norm = s.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!norm || (!from && !flat.includes(norm))) return null;
       const words = s.split(/\s+/).filter(Boolean).map(escRe);
       if (!words.length) return null;
       const re = new RegExp(words.join('\\s+'), 'gi');
